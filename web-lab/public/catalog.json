@@ -1,0 +1,1164 @@
+{
+  "firmwareVersion": "0.1.1",
+  "nativeSampleRate": 44100,
+  "nativeBlockSize": 64,
+  "slotCount": 6,
+  "effectCount": 66,
+  "limits": {
+    "ir": 2,
+    "delay": 1,
+    "mod": 3,
+    "reverb": 1,
+    "cycleBase": 20000,
+    "cycleBudget": 250000,
+    "cycleDeadline": 278494
+  },
+  "categories": [
+    {"id": 0, "name": "OVERDRIVE", "effectIds": [9, 10, 11, 12, 13, 62, 4, 40, 57]},
+    {"id": 1, "name": "DISTORTION", "effectIds": [14, 15, 16, 63, 64, 43, 56, 65, 54]},
+    {"id": 2, "name": "DELAY", "effectIds": [17, 18, 5, 42, 60]},
+    {"id": 3, "name": "REVERB", "effectIds": [19, 20, 8]},
+    {"id": 4, "name": "MODULATION", "effectIds": [21, 22, 23, 24, 25, 26, 27, 55, 52, 53, 6, 7, 39, 41]},
+    {"id": 5, "name": "DYNAMICS / EQ", "effectIds": [29, 30, 31, 59, 32, 35, 36, 58]},
+    {"id": 6, "name": "UTILITY / CAB", "effectIds": [0, 1, 2, 3, 255, 37, 38, 44]},
+    {"id": 7, "name": "AMP / CAPTURE", "effectIds": [45, 46, 47, 48, 49, 50, 51, 61, 33]},
+    {"id": 8, "name": "PITCH", "effectIds": [34, 28]}
+  ],
+  "rv6ModeCycles": [61400, 63500, 81600, 97000, 106200],
+  "effects": [
+    {
+      "id": 0,
+      "short": "GAIN",
+      "name": "INPUT GAIN",
+      "dspName": "GAIN",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 3700,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 25, "scale": 1, "dspMin": 0, "dspMax": 4, "dspInitial": 1, "stepped": false, "hint": "25 = UNITY GAIN"}
+      ]
+    },
+    {
+      "id": 1,
+      "short": "GATE",
+      "name": "NOISE GATE",
+      "dspName": "GATE",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 8200,
+      "params": [
+        {"index": 0, "name": "THRESH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 1e-05, "dspMax": 0.1, "dspInitial": 0.001, "stepped": false, "hint": "HIGHER = MORE GATING"}
+      ]
+    },
+    {
+      "id": 2,
+      "short": "EQ",
+      "name": "THREE BAND EQ",
+      "dspName": "EQ",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 6200,
+      "params": [
+        {"index": 0, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 1, "stepped": false, "hint": "50 = FLAT BAND LEVEL"},
+        {"index": 1, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 1, "stepped": false, "hint": "50 = FLAT BAND LEVEL"},
+        {"index": 2, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 1, "stepped": false, "hint": "50 = FLAT BAND LEVEL"}
+      ]
+    },
+    {
+      "id": 3,
+      "short": "IR",
+      "name": "CABINET IR",
+      "dspName": "IR",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "ir",
+      "isStereo": false,
+      "cycleCost": 23900,
+      "params": [
+        {"index": 0, "name": "VOL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 80, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 1.6, "stepped": false, "hint": "50 = UNITY VOLUME"},
+        {"index": 1, "name": "LOW CUT", "unit": "HZ", "min": 0, "max": 400, "step": 10, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 400, "dspInitial": 0, "stepped": false, "hint": "50 = UNITY VOLUME"},
+        {"index": 2, "name": "HIGH CUT", "unit": "HZ", "min": 1000, "max": 20000, "step": 250, "initial": 20000, "scale": 1, "dspMin": 0, "dspMax": 20000, "dspInitial": 20000, "stepped": false, "hint": "50 = UNITY VOLUME"}
+      ]
+    },
+    {
+      "id": 4,
+      "short": "DRIVE",
+      "name": "OVERDRIVE",
+      "dspName": "DRIVE",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 10800,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 16, "scale": 1, "dspMin": 1, "dspMax": 20, "dspInitial": 4, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.5, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "VOL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 25, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 0.5, "stepped": false, "hint": "50 = UNITY VOLUME"}
+      ]
+    },
+    {
+      "id": 5,
+      "short": "DELAY",
+      "name": "MONO DELAY",
+      "dspName": "DELAY",
+      "category": 2,
+      "categoryName": "DELAY",
+      "workspace": "delay",
+      "isStereo": false,
+      "cycleCost": 23100,
+      "params": [
+        {"index": 0, "name": "TIME", "unit": "MS", "min": 1, "max": 500, "step": 5, "initial": 250, "scale": 1, "dspMin": 1, "dspMax": 500, "dspInitial": 250, "stepped": false, "hint": "DELAY TIME IN MS"},
+        {"index": 1, "name": "REPEAT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 37, "scale": 1, "dspMin": 0, "dspMax": 0.95, "dspInitial": 0.35, "stepped": false, "hint": "HIGHER = MORE REPEATS"},
+        {"index": 2, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.3, "stepped": false, "hint": "0 DRY / 100 WET"}
+      ]
+    },
+    {
+      "id": 6,
+      "short": "CHORUS",
+      "name": "MONO CHORUS",
+      "dspName": "CHORUS",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 22600,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 5, "max": 500, "step": 5, "initial": 80, "scale": 100, "dspMin": 0.05, "dspMax": 5, "dspInitial": 0.8, "stepped": false, "hint": "MODULATION SPEED IN HZ"},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.5, "stepped": false, "hint": "HIGHER = DEEPER SWEEP"},
+        {"index": 2, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.3, "stepped": false, "hint": "0 DRY / 100 WET"}
+      ]
+    },
+    {
+      "id": 7,
+      "short": "FLANGE",
+      "name": "MONO FLANGER",
+      "dspName": "FLANGE",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 22500,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 5, "max": 500, "step": 5, "initial": 30, "scale": 100, "dspMin": 0.05, "dspMax": 5, "dspInitial": 0.3, "stepped": false, "hint": "MODULATION SPEED IN HZ"},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.5, "stepped": false, "hint": "HIGHER = DEEPER SWEEP"},
+        {"index": 2, "name": "RESO", "unit": "", "min": -100, "max": 100, "step": 1, "initial": 56, "scale": 1, "dspMin": -0.9, "dspMax": 0.9, "dspInitial": 0.5, "stepped": false, "hint": "SIGNED RESONANCE"}
+      ]
+    },
+    {
+      "id": 8,
+      "short": "REVERB",
+      "name": "MONO REVERB",
+      "dspName": "REVERB",
+      "category": 3,
+      "categoryName": "REVERB",
+      "workspace": "reverb",
+      "isStereo": false,
+      "cycleCost": 70200,
+      "params": [
+        {"index": 0, "name": "DECAY", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 79, "scale": 1, "dspMin": 0, "dspMax": 0.95, "dspInitial": 0.75, "stepped": false, "hint": "HIGHER = LONGER TAIL"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.5, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 25, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0.25, "stepped": false, "hint": "0 DRY / 100 WET"}
+      ]
+    },
+    {
+      "id": 9,
+      "short": "SCREAM",
+      "name": "SCREAMING MID OD",
+      "dspName": "SCREAM",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 33300,
+      "params": [
+        {"index": 0, "name": "DRIVE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"},
+        {"index": 3, "name": "MODEL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "TS9: HOTTER BRIGHTER OUT", "labels": ["CLASSIC", "BRIGHT"]}
+      ]
+    },
+    {
+      "id": 10,
+      "short": "BLUESY",
+      "name": "BLUESY CRUNCH OD",
+      "dspName": "BLUESY",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 40600,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 11,
+      "short": "HORSE",
+      "name": "GOLDEN HORSE OD",
+      "dspName": "HORSE",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 37900,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 30, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "OUTPUT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 12,
+      "short": "BREAK",
+      "name": "BRITISH BREAKUP OD",
+      "dspName": "BREAK",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 27300,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "VOLUME", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 13,
+      "short": "OBSESS",
+      "name": "OBSESSIVE DRIVE",
+      "dspName": "OBSESS",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 56700,
+      "params": [
+        {"index": 0, "name": "DRIVE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "VOLUME", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"},
+        {"index": 3, "name": "PEAK", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 1, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 1, "stepped": true, "hint": "HP: MORE GAIN AND MIDS", "labels": ["LP", "HP"]}
+      ]
+    },
+    {
+      "id": 14,
+      "short": "ORANGE",
+      "name": "ORANGE BOX DIST",
+      "dspName": "ORANGE",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 40400,
+      "params": [
+        {"index": 0, "name": "DIST", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 15,
+      "short": "MOUSE",
+      "name": "MOUSE DISTORTION",
+      "dspName": "MOUSE",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 43600,
+      "params": [
+        {"index": 0, "name": "DIST", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "FILTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "CW BRIGHTER: RAT REVERSED"},
+        {"index": 2, "name": "VOLUME", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 16,
+      "short": "PLUS",
+      "name": "PLUS DISTORTION",
+      "dspName": "PLUS",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 41700,
+      "params": [
+        {"index": 0, "name": "DIST", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE DRIVE"},
+        {"index": 1, "name": "OUTPUT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 17,
+      "short": "DIGI",
+      "name": "DIGITAL DELAY",
+      "dspName": "DIGI",
+      "category": 2,
+      "categoryName": "DELAY",
+      "workspace": "delay",
+      "isStereo": false,
+      "cycleCost": 32000,
+      "params": [
+        {"index": 0, "name": "E.LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "EFFECT LEVEL / DRY STAYS"},
+        {"index": 1, "name": "F.BACK", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 30, "stepped": false, "hint": "HIGHER = MORE REPEATS"},
+        {"index": 2, "name": "TIME", "unit": "MS", "min": 13, "max": 800, "step": 5, "initial": 320, "scale": 1, "dspMin": 13, "dspMax": 800, "dspInitial": 320, "stepped": false, "hint": "DELAY TIME IN MS"},
+        {"index": 3, "name": "HOLD", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "FREEZE LOOP OF LAST TIME", "labels": ["OFF", "ON"]},
+        {"index": 4, "name": "FOOT", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "HOLD = MOMENTARY FOOT", "labels": ["BYPASS", "HOLD"]},
+        {"index": 5, "name": "TAIL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RINGS OUT WHEN OFF", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 18,
+      "short": "BBD",
+      "name": "BUCKET BRIGADE DELAY",
+      "dspName": "BBD",
+      "category": 2,
+      "categoryName": "DELAY",
+      "workspace": "delay",
+      "isStereo": false,
+      "cycleCost": 55000,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "MS", "min": 20, "max": 300, "step": 5, "initial": 150, "scale": 1, "dspMin": 20, "dspMax": 300, "dspInitial": 150, "stepped": false, "hint": "DELAY TIME IN MS"},
+        {"index": 1, "name": "ECHO", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "EFFECT LEVEL / DRY STAYS"},
+        {"index": 2, "name": "INTENS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = MORE REPEATS"},
+        {"index": 3, "name": "TAIL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RINGS OUT WHEN OFF", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 19,
+      "short": "SPACE",
+      "name": "SPACE REVERB 5 MODES",
+      "dspName": "SPACE",
+      "category": 3,
+      "categoryName": "REVERB",
+      "workspace": "reverb",
+      "isStereo": false,
+      "cycleCost": 63500,
+      "params": [
+        {"index": 0, "name": "E.LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 25, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 25, "stepped": false, "hint": "EFFECT LEVEL / DRY STAYS"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "TIME", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 30, "stepped": false, "hint": "DELAY TIME IN MS"},
+        {"index": 3, "name": "MODE", "unit": "", "min": 0, "max": 4, "step": 1, "initial": 1, "scale": 1, "dspMin": 0, "dspMax": 4, "dspInitial": 1, "stepped": true, "hint": "MODE CHANGE RESTARTS TAIL", "labels": ["ROOM", "HALL", "PLATE", "MOD", "SHIMMER"]},
+        {"index": 4, "name": "TAIL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RINGS OUT WHEN OFF", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 20,
+      "short": "SPRING",
+      "name": "TUBE SPRING REVERB",
+      "dspName": "SPRING",
+      "category": 3,
+      "categoryName": "REVERB",
+      "workspace": "reverb",
+      "isStereo": false,
+      "cycleCost": 65600,
+      "params": [
+        {"index": 0, "name": "DWELL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "SEND INTO SPRINGS"},
+        {"index": 1, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 20, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 20, "stepped": false, "hint": "0 DRY / HIGHER ADDS WET"},
+        {"index": 2, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 3, "name": "TAIL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RINGS OUT WHEN OFF", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 21,
+      "short": "PHASE",
+      "name": "SCRIPT PHASER",
+      "dspName": "PHASE",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 18300,
+      "params": [
+        {"index": 0, "name": "SPEED", "unit": "HZ", "min": 10, "max": 1000, "step": 5, "initial": 50, "scale": 100, "dspMin": 0.1, "dspMax": 10, "dspInitial": 0.5, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "VOICE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "BLOCK ADDS FEEDBACK", "labels": ["SCRIPT", "BLOCK"]}
+      ]
+    },
+    {
+      "id": 22,
+      "short": "WARM",
+      "name": "WARM BBD CHORUS",
+      "dspName": "WARM",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 24000,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 10, "max": 800, "step": 5, "initial": 80, "scale": 100, "dspMin": 0.1, "dspMax": 8, "dspInitial": 0.8, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = DEEPER"}
+      ]
+    },
+    {
+      "id": 23,
+      "short": "LADY",
+      "name": "ELECTRIC LADY FLANGE",
+      "dspName": "LADY",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 28800,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 2, "max": 200, "step": 5, "initial": 20, "scale": 100, "dspMin": 0.02, "dspMax": 2, "dspInitial": 0.2, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "RANGE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = DEEPER"},
+        {"index": 2, "name": "COLOR", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "FEEDBACK / RESONANCE"},
+        {"index": 3, "name": "MATRIX", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RANGE IS MANUAL SWEEP", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 24,
+      "short": "JET",
+      "name": "JET FLANGER",
+      "dspName": "JET",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 29900,
+      "params": [
+        {"index": 0, "name": "MANUAL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "SWEEP CENTRE POSITION"},
+        {"index": 1, "name": "WIDTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = DEEPER"},
+        {"index": 2, "name": "SPEED", "unit": "HZ", "min": 5, "max": 500, "step": 5, "initial": 30, "scale": 100, "dspMin": 0.05, "dspMax": 5, "dspInitial": 0.3, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 3, "name": "REGEN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "FEEDBACK / RESONANCE"}
+      ]
+    },
+    {
+      "id": 25,
+      "short": "VIBE",
+      "name": "PHOTOCELL VIBE",
+      "dspName": "VIBE",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 41900,
+      "params": [
+        {"index": 0, "name": "SPEED", "unit": "HZ", "min": 30, "max": 1000, "step": 5, "initial": 150, "scale": 100, "dspMin": 0.3, "dspMax": 10, "dspInitial": 1.5, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "INTENS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 70, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 70, "stepped": false, "hint": "HIGHER = DEEPER"},
+        {"index": 2, "name": "MODE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "VIBRATO = WET ONLY", "labels": ["CHORUS", "VIBRATO"]},
+        {"index": 3, "name": "VOLUME", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 26,
+      "short": "WARBLE",
+      "name": "WARBLE VIBRATO",
+      "dspName": "WARBLE",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 33500,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 10, "max": 1000, "step": 5, "initial": 400, "scale": 100, "dspMin": 0.1, "dspMax": 10, "dspInitial": 4, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = DEEPER"},
+        {"index": 2, "name": "RISE", "unit": "MS", "min": 150, "max": 5000, "step": 50, "initial": 500, "scale": 1, "dspMin": 150, "dspMax": 5000, "dspInitial": 500, "stepped": false, "hint": "TIME TO FULL DEPTH"},
+        {"index": 3, "name": "MODE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "UNLATCH: ON WHILE HELD", "labels": ["LATCH", "UNLATCH"]}
+      ]
+    },
+    {
+      "id": 27,
+      "short": "TREM",
+      "name": "CLASSIC TREMOLO",
+      "dspName": "TREM",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 12200,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 30, "max": 1200, "step": 5, "initial": 400, "scale": 100, "dspMin": 0.3, "dspMax": 12, "dspInitial": 4, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "WAVE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 30, "stepped": false, "hint": "0 TRIANGLE / 100 SQUARE"},
+        {"index": 2, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "HIGHER = DEEPER"}
+      ]
+    },
+    {
+      "id": 28,
+      "short": "OCTAVE",
+      "name": "POLYPHONIC OCTAVER",
+      "dspName": "OCTAVE",
+      "category": 8,
+      "categoryName": "PITCH",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 145500,
+      "params": [
+        {"index": 0, "name": "DRY", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 70, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 70, "stepped": false, "hint": "DRY LEVEL"},
+        {"index": 1, "name": "SUB OCT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "SUB OCTAVE / EXPERIMENTAL"},
+        {"index": 2, "name": "OCT UP", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "OCTAVE UP / EXPERIMENTAL"}
+      ]
+    },
+    {
+      "id": 29,
+      "short": "SQUASH",
+      "name": "SQUASH COMP",
+      "dspName": "SQUASH",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 12200,
+      "params": [
+        {"index": 0, "name": "OUTPUT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"},
+        {"index": 1, "name": "SENS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE SQUASH"}
+      ]
+    },
+    {
+      "id": 30,
+      "short": "BLEND",
+      "name": "BLEND COMP",
+      "dspName": "BLEND",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 22200,
+      "params": [
+        {"index": 0, "name": "SUSTAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = MORE SQUASH"},
+        {"index": 1, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"},
+        {"index": 2, "name": "BLEND", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 70, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 70, "stepped": false, "hint": "0 DRY / 100 COMPRESSED"},
+        {"index": 3, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 4, "name": "PICKUP", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ATTACK/RELEASE BY PICKUP", "labels": ["SINGLE", "HUMBKR"]}
+      ]
+    },
+    {
+      "id": 31,
+      "short": "EQ-7",
+      "name": "7-BAND GRAPHIC EQ",
+      "dspName": "EQ-7",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 38600,
+      "params": [
+        {"index": 0, "name": "100", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 1, "name": "200", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 2, "name": "400", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 3, "name": "800", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 4, "name": "1.6K", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 5, "name": "3.2K", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 6, "name": "6.4K", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 7, "name": "LEVEL", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "OUTPUT LEVEL DB"}
+      ]
+    },
+    {
+      "id": 32,
+      "short": "NOISE",
+      "name": "NOISE SUPPRESSOR",
+      "dspName": "NOISE",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 35800,
+      "params": [
+        {"index": 0, "name": "THRESH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = MORE SUPPRESSION"},
+        {"index": 1, "name": "DECAY", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = SLOWER RELEASE"},
+        {"index": 2, "name": "MODE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "MUTE: BLOCK ON = SILENCE", "labels": ["REDUCE", "MUTE"]}
+      ]
+    },
+    {
+      "id": 33,
+      "short": "NAM",
+      "name": "NAM FCM CAPTURE",
+      "dspName": "AMP",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 88700,
+      "params": [
+        {"index": 0, "name": "MODEL", "unit": "", "min": 0, "max": 63, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 63, "dspInitial": 0, "stepped": true, "hint": "CAPTURE SLOT / 0 = DEFAULT"},
+        {"index": 1, "name": "GAIN", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "INPUT DRIVE DB / 0 = AS CAPTURED"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / APPROX OF NAM"},
+        {"index": 3, "name": "BASS", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "50 = UNITY / APPROX OF NAM"},
+        {"index": 4, "name": "MIDDLE", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "50 = UNITY / APPROX OF NAM"},
+        {"index": 5, "name": "TREBLE", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "50 = UNITY / APPROX OF NAM"}
+      ]
+    },
+    {
+      "id": 34,
+      "short": "DROP",
+      "name": "DROP TUNE",
+      "dspName": "DROP",
+      "category": 8,
+      "categoryName": "PITCH",
+      "workspace": "mod",
+      "isStereo": false,
+      "cycleCost": 57400,
+      "params": [
+        {"index": 0, "name": "DROP", "unit": "", "min": 0, "max": 5, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 5, "dspInitial": 0, "stepped": true, "hint": "DOWN BY HALF STEPS", "labels": ["1/2 STEP", "1 STEP", "3/2 STEP", "2 STEP", "5/2 STEP", "3 STEP"]},
+        {"index": 1, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "100 = DROPPED ONLY"}
+      ]
+    },
+    {
+      "id": 35,
+      "short": "NOISEX",
+      "name": "ADAPTIVE SUPPRESSOR",
+      "dspName": "NOISEX",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 32400,
+      "params": [
+        {"index": 0, "name": "THRESH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = MORE SUPPRESSION"},
+        {"index": 1, "name": "DECAY", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 35, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 35, "stepped": false, "hint": "HIGHER = MORE SUPPRESSION"},
+        {"index": 2, "name": "DAMP", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 90, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 90, "stepped": false, "hint": "MAXIMUM NOISE ATTENUATION"},
+        {"index": 3, "name": "MODE", "unit": "", "min": 0, "max": 2, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 0, "stepped": true, "hint": "FROST MULTIBAND / NOT MDP", "labels": ["REDUCE", "GATE", "MUTE"]}
+      ]
+    },
+    {
+      "id": 36,
+      "short": "MB-CMP",
+      "name": "THREE BAND COMPRESSOR",
+      "dspName": "MB-CMP",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 28300,
+      "params": [
+        {"index": 0, "name": "LOW THR", "unit": "DB", "min": -600, "max": 0, "step": 10, "initial": -240, "scale": 10, "dspMin": -60, "dspMax": 0, "dspInitial": -24, "stepped": false, "hint": "250 / 2500 HZ CROSSOVERS"},
+        {"index": 1, "name": "MID THR", "unit": "DB", "min": -600, "max": 0, "step": 10, "initial": -240, "scale": 10, "dspMin": -60, "dspMax": 0, "dspInitial": -24, "stepped": false, "hint": "250 / 2500 HZ CROSSOVERS"},
+        {"index": 2, "name": "HI THR", "unit": "DB", "min": -600, "max": 0, "step": 10, "initial": -240, "scale": 10, "dspMin": -60, "dspMax": 0, "dspInitial": -24, "stepped": false, "hint": "250 / 2500 HZ CROSSOVERS"},
+        {"index": 3, "name": "RATIO", "unit": "", "min": 10, "max": 100, "step": 5, "initial": 40, "scale": 10, "dspMin": 1, "dspMax": 10, "dspInitial": 4, "stepped": false, "hint": "1 = NO COMPRESSION"},
+        {"index": 4, "name": "ATTACK", "unit": "MS", "min": 1, "max": 100, "step": 1, "initial": 10, "scale": 1, "dspMin": 1, "dspMax": 100, "dspInitial": 10, "stepped": false, "hint": "ATTACK TIME MS"},
+        {"index": 5, "name": "RELEASE", "unit": "MS", "min": 20, "max": 1000, "step": 10, "initial": 200, "scale": 1, "dspMin": 20, "dspMax": 1000, "dspInitial": 200, "stepped": false, "hint": "RELEASE TIME MS"},
+        {"index": 6, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "0 DRY / 100 COMPRESSED"},
+        {"index": 7, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY"}
+      ]
+    },
+    {
+      "id": 37,
+      "short": "HPF",
+      "name": "HIGH PASS FILTER",
+      "dspName": "HPF",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 12800,
+      "params": [
+        {"index": 0, "name": "FREQ", "unit": "HZ", "min": 20, "max": 18000, "step": 10, "initial": 80, "scale": 1, "dspMin": 20, "dspMax": 18000, "dspInitial": 80, "stepped": false, "hint": "CUTOFF FREQUENCY HZ"},
+        {"index": 1, "name": "Q", "unit": "", "min": 50, "max": 200, "step": 1, "initial": 71, "scale": 100, "dspMin": 0.5, "dspMax": 2, "dspInitial": 0.71, "stepped": false, "hint": "0.71 = BUTTERWORTH"},
+        {"index": 2, "name": "SLOPE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "DB PER OCTAVE", "labels": ["12 DB", "24 DB"]}
+      ]
+    },
+    {
+      "id": 38,
+      "short": "LPF",
+      "name": "LOW PASS FILTER",
+      "dspName": "LPF",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 12100,
+      "params": [
+        {"index": 0, "name": "FREQ", "unit": "HZ", "min": 20, "max": 18000, "step": 100, "initial": 8000, "scale": 1, "dspMin": 20, "dspMax": 18000, "dspInitial": 8000, "stepped": false, "hint": "CUTOFF FREQUENCY HZ"},
+        {"index": 1, "name": "Q", "unit": "", "min": 50, "max": 200, "step": 1, "initial": 71, "scale": 100, "dspMin": 0.5, "dspMax": 2, "dspInitial": 0.71, "stepped": false, "hint": "0.71 = BUTTERWORTH"},
+        {"index": 2, "name": "SLOPE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "DB PER OCTAVE", "labels": ["12 DB", "24 DB"]}
+      ]
+    },
+    {
+      "id": 39,
+      "short": "ENVWAH",
+      "name": "ENVELOPE AUTO WAH",
+      "dspName": "ENVWAH",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 21700,
+      "params": [
+        {"index": 0, "name": "SENS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "ENVELOPE DRIVEN WAH"},
+        {"index": 1, "name": "MANUAL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 25, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 25, "stepped": false, "hint": "ENVELOPE DRIVEN WAH"},
+        {"index": 2, "name": "DECAY", "unit": "MS", "min": 10, "max": 1000, "step": 10, "initial": 250, "scale": 1, "dspMin": 10, "dspMax": 1000, "dspInitial": 250, "stepped": false, "hint": "ENVELOPE RELEASE MS"},
+        {"index": 3, "name": "MODE", "unit": "", "min": 0, "max": 4, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 4, "dspInitial": 0, "stepped": true, "hint": "ENVELOPE DRIVEN WAH", "labels": ["UP", "DOWN", "SHARP", "HUMAN", "TEMPO"]},
+        {"index": 4, "name": "VOWEL 1", "unit": "", "min": 0, "max": 4, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 4, "dspInitial": 0, "stepped": true, "hint": "HUMAN MODE VOWEL", "labels": ["A", "E", "I", "O", "U"]},
+        {"index": 5, "name": "VOWEL 2", "unit": "", "min": 0, "max": 4, "step": 1, "initial": 3, "scale": 1, "dspMin": 0, "dspMax": 4, "dspInitial": 3, "stepped": true, "hint": "HUMAN MODE VOWEL", "labels": ["A", "E", "I", "O", "U"]},
+        {"index": 6, "name": "RATE", "unit": "HZ", "min": 25, "max": 500, "step": 5, "initial": 100, "scale": 100, "dspMin": 0.25, "dspMax": 5, "dspInitial": 1, "stepped": false, "hint": "TEMPO MODE RATE HZ"},
+        {"index": 7, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "0 DRY / 100 WAH"}
+      ]
+    },
+    {
+      "id": 40,
+      "short": "RANGER",
+      "name": "TREBLE RANGER BOOST",
+      "dspName": "RANGER",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 15200,
+      "params": [
+        {"index": 0, "name": "BOOST", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "PRESS TO CONFIRM"},
+        {"index": 1, "name": "RANGE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 80, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 80, "stepped": false, "hint": "HIGHER = MORE BASS CUT"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 41,
+      "short": "FOXY",
+      "name": "FOXY FOOT PHASER",
+      "dspName": "FOXY",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 29600,
+      "params": [
+        {"index": 0, "name": "SPEED", "unit": "HZ", "min": 5, "max": 800, "step": 5, "initial": 40, "scale": 100, "dspMin": 0.05, "dspMax": 8, "dspInitial": 0.4, "stepped": false, "hint": "VINTAGE FOOT PHASER STYLE"},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 65, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 65, "stepped": false, "hint": "VINTAGE FOOT PHASER STYLE"},
+        {"index": 2, "name": "REGEN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 20, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 20, "stepped": false, "hint": "VINTAGE FOOT PHASER STYLE"},
+        {"index": 3, "name": "STAGES", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 1, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 1, "stepped": true, "hint": "NUMBER OF PHASE STAGES", "labels": ["6 STAGE", "10 STAGE"]},
+        {"index": 4, "name": "MANUAL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "FIXED POSITION IN MANUAL"},
+        {"index": 5, "name": "MODE", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "VINTAGE FOOT PHASER STYLE", "labels": ["AUTO", "MANUAL"]},
+        {"index": 6, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "VINTAGE FOOT PHASER STYLE"}
+      ]
+    },
+    {
+      "id": 42,
+      "short": "TAPE",
+      "name": "TAPE ECHO",
+      "dspName": "TAPE",
+      "category": 2,
+      "categoryName": "DELAY",
+      "workspace": "delay",
+      "isStereo": false,
+      "cycleCost": 52700,
+      "params": [
+        {"index": 0, "name": "TIME", "unit": "MS", "min": 20, "max": 800, "step": 5, "initial": 350, "scale": 1, "dspMin": 20, "dspMax": 800, "dspInitial": 350, "stepped": false, "hint": "DELAY TIME MS"},
+        {"index": 1, "name": "REPEAT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "MONO TAPE ECHO"},
+        {"index": 2, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 30, "stepped": false, "hint": "MONO TAPE ECHO"},
+        {"index": 3, "name": "WOW", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 35, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 35, "stepped": false, "hint": "WOW AND FLUTTER DEPTH"},
+        {"index": 4, "name": "AGE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "HIGHER = DARKER REPEATS"},
+        {"index": 5, "name": "DRIVE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 30, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 30, "stepped": false, "hint": "RECORDING SATURATION"},
+        {"index": 6, "name": "TAIL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RINGS OUT WHEN OFF", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 43,
+      "short": "FACE",
+      "name": "ROUND FACE FUZZ",
+      "dspName": "FACE",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 42200,
+      "params": [
+        {"index": 0, "name": "FUZZ", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 65, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 65, "stepped": false, "hint": "PRESS TO CONFIRM"},
+        {"index": 1, "name": "VOL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"},
+        {"index": 2, "name": "BIAS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "PRESS TO CONFIRM"}
+      ]
+    },
+    {
+      "id": 44,
+      "short": "ACOUST",
+      "name": "ACOUSTIC SIMULATOR",
+      "dspName": "ACOUST",
+      "category": 6,
+      "categoryName": "UTILITY / CAB",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 45800,
+      "params": [
+        {"index": 0, "name": "BODY", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "BODY RESONANCE"},
+        {"index": 1, "name": "TOP", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "PICK ATTACK / UPPER HARMONICS"},
+        {"index": 2, "name": "MODE", "unit": "", "min": 0, "max": 3, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 3, "dspInitial": 0, "stepped": true, "hint": "BODY MODEL / CLEAN INPUT", "labels": ["STANDARD", "JUMBO", "PIEZO", "ENHANCE"]},
+        {"index": 3, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "0 DRY / 100 ACOUSTIC"},
+        {"index": 4, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 45,
+      "short": "US-DLX",
+      "name": "US DELUXE CLEAN",
+      "dspName": "US-DLX",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 53800,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 40, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 40, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "BRIGHT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 57, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 57, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 46,
+      "short": "US-DBL",
+      "name": "US DOUBLE CLEAN",
+      "dspName": "US-DBL",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 55900,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 35, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 35, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "BRIGHT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 47,
+      "short": "CHIME",
+      "name": "BRIT CHIME 30",
+      "dspName": "CHIME",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 53100,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 45, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 45, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "CUT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = DARKER POWER TONE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 57, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 57, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 48,
+      "short": "JAZZ",
+      "name": "JAZZ CLEAN 120",
+      "dspName": "JAZZ",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 54500,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 35, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 35, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "BRIGHT", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 49,
+      "short": "UK-800",
+      "name": "BRIT 800 CRUNCH",
+      "dspName": "UK-800",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 81700,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "PRESENCE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 50,
+      "short": "CALI",
+      "name": "CALI HIGH GAIN",
+      "dspName": "CALI",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 81700,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "PRESENCE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 51,
+      "short": "BROWN",
+      "name": "BROWN SOUND HIGH GAIN",
+      "dspName": "BROWN",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 81700,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 2, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 3, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "AMP HEAD ONLY / ADD IR CAB"},
+        {"index": 4, "name": "PRESENCE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 5, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 6, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "OUTPUT TRIM / 50 = NOMINAL"}
+      ]
+    },
+    {
+      "id": 52,
+      "short": "ROTARY",
+      "name": "ROTARY SPEAKER",
+      "dspName": "ROTARY",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 32900,
+      "params": [
+        {"index": 0, "name": "SPEED", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ROTOR SPEED / GLIDES", "labels": ["SLOW", "FAST"]},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 70, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 70, "stepped": false, "hint": "MODULATION DEPTH"},
+        {"index": 2, "name": "BALANCE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "0 DRUM / 100 HORN"},
+        {"index": 3, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 53,
+      "short": "RING",
+      "name": "RING MODULATOR",
+      "dspName": "RING",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 13100,
+      "params": [
+        {"index": 0, "name": "FREQ", "unit": "HZ", "min": 20, "max": 2000, "step": 10, "initial": 440, "scale": 1, "dspMin": 20, "dspMax": 2000, "dspInitial": 440, "stepped": false, "hint": "CARRIER FREQUENCY HZ"},
+        {"index": 1, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "0 DRY / HIGHER ADDS WET"}
+      ]
+    },
+    {
+      "id": 54,
+      "short": "CRUSH",
+      "name": "BIT CRUSHER",
+      "dspName": "CRUSH",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 9700,
+      "params": [
+        {"index": 0, "name": "BITS", "unit": "", "min": 2, "max": 16, "step": 1, "initial": 8, "scale": 1, "dspMin": 2, "dspMax": 16, "dspInitial": 8, "stepped": false, "hint": "FEWER = HARSHER"},
+        {"index": 1, "name": "RATE", "unit": "KHZ", "min": 10, "max": 441, "step": 1, "initial": 110, "scale": 10, "dspMin": 1, "dspMax": 44.1, "dspInitial": 11, "stepped": false, "hint": "SAMPLE RATE KHZ"},
+        {"index": 2, "name": "MIX", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "0 DRY / 100 CRUSHED"}
+      ]
+    },
+    {
+      "id": 55,
+      "short": "H-TREM",
+      "name": "HARMONIC TREMOLO",
+      "dspName": "H-TREM",
+      "category": 4,
+      "categoryName": "MODULATION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 18700,
+      "params": [
+        {"index": 0, "name": "RATE", "unit": "HZ", "min": 30, "max": 1200, "step": 5, "initial": 500, "scale": 100, "dspMin": 0.3, "dspMax": 12, "dspInitial": 5, "stepped": false, "hint": "SPEED IN HZ"},
+        {"index": 1, "name": "DEPTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "HIGHER = DEEPER"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 56,
+      "short": "BIG PI",
+      "name": "BIG PI FUZZ",
+      "dspName": "BIG PI",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 36100,
+      "params": [
+        {"index": 0, "name": "SUSTAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "HIGHER = MORE SQUASH"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "MIDDLE = SCOOPED MIDS"},
+        {"index": 2, "name": "VOLUME", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 57,
+      "short": "BOOST",
+      "name": "CLEAN BOOST",
+      "dspName": "BOOST",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 8800,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "DB", "min": 0, "max": 200, "step": 5, "initial": 60, "scale": 10, "dspMin": 0, "dspMax": 20, "dspInitial": 6, "stepped": false, "hint": "CLEAN GAIN DB"},
+        {"index": 1, "name": "BRIGHT", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "TREBLE LIFT", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 58,
+      "short": "SWELL",
+      "name": "VOLUME SWELL",
+      "dspName": "SWELL",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 16200,
+      "params": [
+        {"index": 0, "name": "ATTACK", "unit": "MS", "min": 50, "max": 3000, "step": 10, "initial": 600, "scale": 1, "dspMin": 50, "dspMax": 3000, "dspInitial": 600, "stepped": false, "hint": "FADE-IN TIME MS"},
+        {"index": 1, "name": "SENS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = QUIETER NOTES SWELL"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 59,
+      "short": "CALIEQ",
+      "name": "CALI 5-BAND EQ",
+      "dspName": "CALIEQ",
+      "category": 5,
+      "categoryName": "DYNAMICS / EQ",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 29700,
+      "params": [
+        {"index": 0, "name": "80", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 1, "name": "240", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 2, "name": "750", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 3, "name": "2.2K", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 4, "name": "6.6K", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "BAND GAIN DB / 0 = FLAT"},
+        {"index": 5, "name": "LEVEL", "unit": "DB", "min": -120, "max": 120, "step": 5, "initial": 0, "scale": 10, "dspMin": -12, "dspMax": 12, "dspInitial": 0, "stepped": false, "hint": "OUTPUT LEVEL DB"}
+      ]
+    },
+    {
+      "id": 60,
+      "short": "PING",
+      "name": "PING PONG DELAY",
+      "dspName": "PING",
+      "category": 2,
+      "categoryName": "DELAY",
+      "workspace": "delay",
+      "isStereo": true,
+      "cycleCost": 40100,
+      "params": [
+        {"index": 0, "name": "TIME", "unit": "MS", "min": 20, "max": 400, "step": 5, "initial": 300, "scale": 1, "dspMin": 20, "dspMax": 400, "dspInitial": 300, "stepped": false, "hint": "TIME BETWEEN ECHOES MS"},
+        {"index": 1, "name": "F.BACK", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 35, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 35, "stepped": false, "hint": "ECHOES ALTERNATE L / R"},
+        {"index": 2, "name": "E.LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "ECHOES ALTERNATE L / R"},
+        {"index": 3, "name": "WIDTH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 100, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 100, "stepped": false, "hint": "STEREO SPREAD / MONO OUT = DELAY"},
+        {"index": 4, "name": "TAIL", "unit": "", "min": 0, "max": 1, "step": 1, "initial": 0, "scale": 1, "dspMin": 0, "dspMax": 1, "dspInitial": 0, "stepped": true, "hint": "ON: RINGS OUT WHEN OFF", "labels": ["OFF", "ON"]}
+      ]
+    },
+    {
+      "id": 61,
+      "short": "SL-100",
+      "name": "SUPER LEAD 100",
+      "dspName": "SL-100",
+      "category": 7,
+      "categoryName": "AMP / CAPTURE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 81000,
+      "params": [
+        {"index": 0, "name": "MODE", "unit": "", "min": 0, "max": 4, "step": 1, "initial": 4, "scale": 1, "dspMin": 0, "dspMax": 4, "dspInitial": 4, "stepped": true, "hint": "CHANNEL / BRT = BRIGHT CAP", "labels": ["CLEAN", "CLEAN BRT", "CRUNCH", "CRUNCH BRT", "LEAD"]},
+        {"index": 1, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 55, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 55, "stepped": false, "hint": "PREAMP DRIVE"},
+        {"index": 2, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 45, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 45, "stepped": false, "hint": "TONE STACK"},
+        {"index": 3, "name": "MID", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "TONE STACK"},
+        {"index": 4, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 55, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 55, "stepped": false, "hint": "TONE STACK"},
+        {"index": 5, "name": "PRESENCE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "UPPER AMP RESPONSE"},
+        {"index": 6, "name": "MASTER", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "POWER DRIVE AND VOLUME"},
+        {"index": 7, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 70, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 70, "stepped": false, "hint": "OUTPUT LEVEL"}
+      ]
+    },
+    {
+      "id": 62,
+      "short": "YELLOW",
+      "name": "SUPER YELLOW OD",
+      "dspName": "YELLOW",
+      "category": 0,
+      "categoryName": "OVERDRIVE",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 31500,
+      "params": [
+        {"index": 0, "name": "DRIVE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "ASYMMETRIC CLIPPING"},
+        {"index": 1, "name": "TONE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "HIGHER = BRIGHTER"},
+        {"index": 2, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 63,
+      "short": "MEGA",
+      "name": "MEGA METAL DIST",
+      "dspName": "MEGA",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 45900,
+      "params": [
+        {"index": 0, "name": "DIST", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "HIGH GAIN DISTORTION"},
+        {"index": 1, "name": "LOW", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "ACTIVE EQ DB / 0 = FLAT"},
+        {"index": 2, "name": "MIDDLE", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "ACTIVE EQ DB / 0 = FLAT"},
+        {"index": 3, "name": "MID FREQ", "unit": "HZ", "min": 200, "max": 5000, "step": 20, "initial": 1000, "scale": 1, "dspMin": 200, "dspMax": 5000, "dspInitial": 1000, "stepped": false, "hint": "MIDDLE CENTRE HZ"},
+        {"index": 4, "name": "HIGH", "unit": "DB", "min": -150, "max": 150, "step": 5, "initial": 0, "scale": 10, "dspMin": -15, "dspMax": 15, "dspInitial": 0, "stepped": false, "hint": "ACTIVE EQ DB / 0 = FLAT"},
+        {"index": 5, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 64,
+      "short": "SAW",
+      "name": "SWEDISH SAW DIST",
+      "dspName": "SAW",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 43800,
+      "params": [
+        {"index": 0, "name": "DIST", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "HIGH GAIN DISTORTION"},
+        {"index": 1, "name": "LOW", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 FLAT / 100 + 100 = SAW"},
+        {"index": 2, "name": "HIGH", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 FLAT / 100 + 100 = SAW"},
+        {"index": 3, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"}
+      ]
+    },
+    {
+      "id": 65,
+      "short": "BLAST",
+      "name": "BLAST FUZZ",
+      "dspName": "BLAST",
+      "category": 1,
+      "categoryName": "DISTORTION",
+      "workspace": "none",
+      "isStereo": false,
+      "cycleCost": 50600,
+      "params": [
+        {"index": 0, "name": "GAIN", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 60, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 60, "stepped": false, "hint": "FUZZ OR BOOST GAIN"},
+        {"index": 1, "name": "BASS", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = FLAT"},
+        {"index": 2, "name": "TREBLE", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = FLAT"},
+        {"index": 3, "name": "LEVEL", "unit": "", "min": 0, "max": 100, "step": 1, "initial": 50, "scale": 1, "dspMin": 0, "dspMax": 100, "dspInitial": 50, "stepped": false, "hint": "50 = UNITY / NOMINAL"},
+        {"index": 4, "name": "MODE", "unit": "", "min": 0, "max": 2, "step": 1, "initial": 1, "scale": 1, "dspMin": 0, "dspMax": 2, "dspInitial": 1, "stepped": true, "hint": "BOOST / I CLASSIC / II SCOOPED", "labels": ["BOOST", "I", "II"]}
+      ]
+    }
+  ]
+}

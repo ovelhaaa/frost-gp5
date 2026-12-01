@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Frost DSP Lab</title>
+    <meta
+      name="description"
+      content="Real-time WebAssembly audio workstation executing the unmodified C99 Frost DSP engine (all 66 effects, 512-tap FFT Cabinet IR, FCM captures, A/B dual engine, and offline WAV renderer) in an AudioWorklet."
+    />
+    <meta property="og:title" content="Frost DSP Lab" />
+    <meta
+      property="og:description"
+      content="Real-time WebAssembly audio workstation running the unmodified Frost 0.1.1 C99 DSP engine inside an AudioWorklet."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#F2F0E9] text-[#202020] antialiased selection:bg-[#E88432]/25">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

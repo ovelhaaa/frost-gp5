@@ -1,0 +1,51 @@
+name: Frost DSP Lab (WASM + Parity + Web)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native C toolchain & Emscripten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc clang cmake ninja-build emscripten
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify original Frost native CMake build (zero regression)
+        run: |
+          CC=clang cmake -S . -B build/native
+          cmake --build build/native -j$(nproc)
+
+      - name: Build Frost DSP WebAssembly binary (release)
+        run: bash wasm/scripts/build_wasm.sh
+
+      - name: Export catalog & run Native C99 vs WASM parity suite (76 cases)
+        run: bash wasm/scripts/run_parity.sh
+
+      - name: Install frontend dependencies
+        run: npm ci || npm install
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Build Frost DSP Lab web workstation
+        run: npm run build
+
+      - name: Upload static web-lab artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frost-dsp-lab-dist
+          path: dist/
+          retention-days: 14

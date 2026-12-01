@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-frost-canvas: #F2F0E9;
+  --color-frost-canvas-alt: #E8E5DC;
+  --color-frost-border-light: #D4D0C5;
+  --color-frost-dark: #252525;
+  --color-frost-dark-panel: #333333;
+  --color-frost-dark-border: #424242;
+  --color-frost-accent: #E88432;
+  --color-frost-accent-hover: #D47323;
+  --color-frost-ink: #202020;
+  --color-frost-ink-muted: #5C5952;
+  --color-frost-light: #F0EEE8;
+  --color-frost-light-muted: #A39F96;
+  --color-frost-ok: #38A169;
+  --color-frost-clip: #D93829;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: #F2F0E9;
+    color: #202020;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Custom discrete scrollbars for benchtop density */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #8A867C;
+    border-radius: 2px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #6B675E;
+  }
+}
+
+/* Precision range inputs for benchtop sliders */
+input[type="range"].frost-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].frost-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  background: #424242;
+  border-radius: 1px;
+}
+input[type="range"].frost-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 16px;
+  margin-top: -6px;
+  background: #E88432;
+  border: 1px solid #1C1C1C;
+  border-radius: 2px;
+}
+input[type="range"].frost-slider.light-track::-webkit-slider-runnable-track {
+  background: #C9C4B8;
+}

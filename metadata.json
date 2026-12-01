@@ -1,0 +1,7 @@
+{
+  "name": "Frost DSP Lab",
+  "description": "Real-time WebAssembly audio workstation executing the unmodified C99 Frost DSP engine (all 66 effects, 512-tap FFT Cabinet IR, FCM captures, A/B dual engine, and offline WAV renderer) in an AudioWorklet.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}

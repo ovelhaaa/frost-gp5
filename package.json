@@ -1,0 +1,27 @@
+{
+  "name": "frost-dsp-lab",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config web-lab/vite.config.ts --host 0.0.0.0 --port 3000",
+    "build": "vite build --config web-lab/vite.config.ts",
+    "preview": "vite preview --config web-lab/vite.config.ts --host 0.0.0.0 --port 3000",
+    "lint": "tsc --noEmit -p web-lab/tsconfig.json",
+    "build:wasm": "bash wasm/scripts/build_wasm.sh",
+    "build:wasm:debug": "bash wasm/scripts/build_wasm.sh debug",
+    "test:parity": "bash wasm/scripts/run_parity.sh"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "lucide-react": "^1.85.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}
