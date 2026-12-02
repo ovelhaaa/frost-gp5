@@ -21,6 +21,13 @@ import type {
   TelemetryData,
 } from '../types/frost';
 import { encodeStereoWav, type WavBitDepth } from './wavEncoder';
+import { decodeFrostWasmBytes } from '../engine/frostWasmBytes';
+
+function hasWasmMagic(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 8) return false;
+  const b = new Uint8Array(buf, 0, 4);
+  return b[0] === 0x00 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d;
+}
 
 export interface PlayerState {
   loaded: boolean;
@@ -91,10 +98,24 @@ export class FrostAudioEngine {
   private posTimer: number | null = null;
 
   public async preloadWasm(): Promise<ArrayBuffer> {
-    if (this.wasmBytes) return this.wasmBytes;
-    const res = await fetch('./wasm/frost_dsp.wasm');
-    if (!res.ok) throw new Error(`Failed to fetch frost_dsp.wasm (${res.status})`);
-    this.wasmBytes = await res.arrayBuffer();
+    if (this.wasmBytes && hasWasmMagic(this.wasmBytes)) return this.wasmBytes;
+    try {
+      const res = await fetch('./wasm/frost_dsp.wasm');
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        if (hasWasmMagic(buf)) {
+          this.wasmBytes = buf;
+          return this.wasmBytes;
+        }
+      }
+    } catch {
+      // Fall through to bundled Emscripten-compiled frost_dsp.wasm bytes
+    }
+    const embedded = decodeFrostWasmBytes();
+    if (!hasWasmMagic(embedded)) {
+      throw new Error('Bundled frost_dsp.wasm binary is corrupted (missing WASM magic header).');
+    }
+    this.wasmBytes = embedded;
     return this.wasmBytes;
   }
 
@@ -201,6 +222,14 @@ export class FrostAudioEngine {
       this.onStatusChange?.('running');
       return info;
     } catch (err) {
+      if (this.ctx) {
+        try { await this.ctx.close(); } catch {}
+      }
+      this.ctx = null;
+      this.worklet = null;
+      this.analyser = null;
+      this.playerGain = null;
+      this.readyInfo = null;
       const msg = err instanceof Error ? err.message : String(err);
       this.onStatusChange?.('error', msg);
       throw err;
