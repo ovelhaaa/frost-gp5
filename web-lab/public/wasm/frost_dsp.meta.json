@@ -1,0 +1,12 @@
+{
+  "apiVersion": 2,
+  "dspVersion": "0.1.1",
+  "nativeSampleRate": 44100,
+  "nativeBlockSize": 64,
+  "slotCount": 6,
+  "effectCount": 66,
+  "byteLength": 173476,
+  "sha256": "d6e09cf30333e28dd9c4cdc049d420110bf720c9020594b98461810581b6c36e",
+  "catalogSha256": "57cc3a30c5482b35844625ff7fa635119324db53e5df723c08e0961fce729586",
+  "factoryPresetsSha256": "16bb58b57e283b313d555ca57e28da2ed96934988a8b119cf574294f2f42d8d9"
+}

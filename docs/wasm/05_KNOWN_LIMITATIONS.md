@@ -23,4 +23,8 @@ By design, Frost DSP Lab faithfully enforces the exact Frost GP-5 Stage-5 chain 
 
 ## 5. Offline Rendering vs Live Monitoring Limiter
 - The optional **Monitoring Safety Limiter** (`Lim` toggle in the Top Bar) operates strictly outside the Frost DSP core to protect user headphones/monitors during live experimentation.
-- **Offline Reference Renders** (`Offline Render`) and the **Native-vs-WASM Parity Suite** never apply this external limiter so rendered WAVs reflect the unmodified Frost C99 DSP output.
+- **Offline Reference Renders** (`Offline Render`) and the **Native-vs-WASM Parity Suite** never apply this external limiter so rendered WAVs reflect the unmodified Frost C99 DSP output. Both live AudioWorklet and offline renders use the same WASM API v2 staged transaction path.
+
+## 6. Built-In Diagnostic IR (`frost_test_ir`) vs Real Cabinet Captures
+- The built-in 512-tap FIR (`frost_test_ir`) bundled in `frost_wasm_api.c` is a **synthetic diagnostic bandpass/decay impulse** (`Frost Diagnostic FIR (512t synthetic, not a cab capture)`), intended to guarantee deterministic IR convolution verification out of the box when no user `.wav` cabinet IR has been imported yet.
+- Presets referencing a missing user-imported custom IR (`customIrId`) are explicitly flagged in the Cabinet IR editor instead of silently substituting `frost_test_ir`. Import real 44.1 kHz guitar cabinet `.wav` IRs into the local IR library for authentic speaker cabinet voicing.

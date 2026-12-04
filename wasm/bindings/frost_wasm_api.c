@@ -1,15 +1,28 @@
 /*
- * Frost DSP Lab — WebAssembly C Integration API
+ * Frost DSP Lab — WebAssembly C Integration API (v2)
  *
  * Wraps the unmodified Frost C99 DSP core (engine/ + effects/) behind explicit
  * multi-instance handles so dual engines (A/B) coexist without heap allocation
  * in the audio path and without modifying any original firmware DSP files.
+ *
+ * M1 Structural Guarantees:
+ *   - Atomic rig snapshot staging & commit via Frost's native FrostPreset and
+ *     frost_chain_request_preset() so chain types, order, parameters, bypass
+ *     states, and IR coefficients commit together inside silence.
+ *   - Type-tagged pending edits during 256-sample route transitions so
+ *     frost_wasm_set_control_value() resolves against pending_types and stale
+ *     edits can never be applied to a replaced incompatible effect.
+ *   - Queued IR loading during transitions & explicit error reporting (no
+ *     silent rejections).
+ *   - Full defensive validation of order permutations, slot/type bounds,
+ *     parameters, workspace limits, and IR L1 norms on both cold and hot paths.
  */
 #include "frost_wasm_api.h"
 
 #include <string.h>
 #include <math.h>
 
+#include "firmware/version.h"
 #include "engine/chain.h"
 #include "engine/control_catalog.h"
 #include "engine/load_budget.h"
@@ -26,6 +39,8 @@
 #else
 #define FROST_EXPORT
 #endif
+
+extern void frost_side_route(const FrostChain *s, const FrostAmpStage *amp);
 
 /* Per-engine global 3-band EQ (mirrors firmware/dsp/global_eq.h per instance) */
 typedef struct {
@@ -72,11 +87,38 @@ typedef struct {
     FrostTuner tuner;
     float tuner_mem[(FROST_TUNER_BYTES + 3u) / 4u];
 
-    /* Queued edits during 256-sample route transitions so rapid UI changes are never lost */
+    /* Transactional rig staging (built on FrostPreset) */
+    FrostPreset staged;
+    uint8_t staged_ir_present[FROST_SLOTS];
+    unsigned staged_ir_taps[FROST_SLOTS];
+    float staged_ir_coeffs[FROST_SLOTS][FROST_IR_MAX];
+
+    /* Superseding queued atomic preset when a transition is already active */
+    uint8_t pending_preset_queued;
+    FrostPreset queued_preset;
+    uint32_t queued_revision;
+
+    /* Revision tracking for transactional UI <-> DSP confirmation */
+    uint32_t applied_revision;
+    uint32_t pending_revision;
+    uint32_t active_transition_revision;
+
+    /* Queued individual edits during 256-sample route transitions (type-tagged) */
     uint8_t pending_enable_mask;
     uint8_t pending_enable_val[FROST_SLOTS];
+    uint8_t pending_enable_type[FROST_SLOTS];
+
     uint8_t pending_param_mask[FROST_SLOTS];
     float pending_param_val[FROST_SLOTS][FROST_PARAMETERS];
+    uint8_t pending_param_type[FROST_SLOTS][FROST_PARAMETERS];
+
+    uint8_t pending_ir_mask;
+    unsigned pending_ir_taps[FROST_SLOTS];
+    float pending_ir_coeffs[FROST_SLOTS][FROST_IR_MAX];
+
+    uint8_t pending_ir_bypass_queued;
+    uint8_t pending_ir_bypass_val;
+
     uint8_t pending_route_flag;
     unsigned pending_route_types[FROST_SLOTS];
     unsigned pending_route_order[FROST_SLOTS];
@@ -96,6 +138,7 @@ typedef struct {
 } FrostEngine;
 
 static FrostEngine g_engines[FROST_WASM_MAX_ENGINES];
+static const char g_dsp_version[] = FROST_VERSION;
 
 static inline int is_finite_f(float x) {
     union { float f; uint32_t u; } v;
@@ -107,6 +150,103 @@ static FrostEngine *get_engine(int handle) {
     if (handle < 1 || handle > FROST_WASM_MAX_ENGINES) return 0;
     FrostEngine *e = &g_engines[handle - 1];
     return e->in_use ? e : 0;
+}
+
+/* ---- Defensive Validation Helpers ---- */
+
+static int check_types_constraints(const unsigned *types) {
+    unsigned i, irs = 0, delays = 0, mods = 0, reverbs = 0;
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        unsigned t = types[i];
+        if (t == FROST_EMPTY) continue;
+        if (!frost_effect_find(t)) return FROST_ERR_INVALID_TYPE;
+        if (t == FROST_IR && ++irs > FROST_IR_WORKSPACES) return FROST_ERR_LIMIT_IR;
+        if (frost_type_is_delay(t) && ++delays > FROST_DELAY_WORKSPACES) return FROST_ERR_LIMIT_DELAY;
+        if (frost_type_is_modulation(t) && ++mods > FROST_MOD_WORKSPACES) return FROST_ERR_LIMIT_MOD;
+        if (frost_type_is_reverb(t) && ++reverbs > FROST_REVERB_WORKSPACES) return FROST_ERR_LIMIT_REVERB;
+    }
+    return FROST_ERR_OK;
+}
+
+static int validate_order_array(const unsigned *order, unsigned pre_count) {
+    unsigned i, mask = 0;
+    if (pre_count > FROST_SLOTS) return FROST_ERR_INVALID_ORDER;
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        if (order[i] >= FROST_SLOTS) return FROST_ERR_INVALID_ORDER;
+        if (mask & (1u << order[i])) return FROST_ERR_INVALID_ORDER;
+        mask |= (1u << order[i]);
+    }
+    return mask == ((1u << FROST_SLOTS) - 1u) ? FROST_ERR_OK : FROST_ERR_INVALID_ORDER;
+}
+
+static int validate_ir_coeffs(const float *coeffs, unsigned taps) {
+    unsigned i;
+    float sum = 0.0f;
+    if (!coeffs || taps == 0u || taps > FROST_IR_MAX) return FROST_ERR_INVALID_IR;
+    for (i = 0; i < taps; ++i) {
+        float v = coeffs[i];
+        if (!is_finite_f(v)) return FROST_ERR_INVALID_IR;
+        sum += v < 0.0f ? -v : v;
+    }
+    if (sum > 8.0f) return FROST_ERR_INVALID_IR;
+    return FROST_ERR_OK;
+}
+
+static int validate_param_for_type(unsigned type, unsigned param, float dsp_val) {
+    const FrostEffect *d = frost_effect_find(type);
+    const FrostParameter *p;
+    if (!d) return FROST_ERR_INVALID_TYPE;
+    if (param >= d->parameter_count) return FROST_ERR_INVALID_PARAM;
+    if (!is_finite_f(dsp_val)) return FROST_ERR_INVALID_VALUE;
+    p = &d->parameters[param];
+    if (dsp_val < p->minimum || dsp_val > p->maximum) return FROST_ERR_INVALID_VALUE;
+    if ((p->flags & FROST_PARAM_STEPPED) && dsp_val != (float)(int)dsp_val) return FROST_ERR_INVALID_VALUE;
+    return FROST_ERR_OK;
+}
+
+/* Effective target slot type accounting for queued presets, queued routes, and active transitions */
+static unsigned engine_effective_slot_type(const FrostEngine *e, unsigned slot) {
+    if (slot >= FROST_SLOTS) return FROST_EMPTY;
+    if (e->pending_preset_queued) return (unsigned)e->queued_preset.types[slot];
+    if (e->pending_route_flag) return e->pending_route_types[slot];
+    if (e->chain.transition != FROST_ROUTE_IDLE) return e->chain.pending_types[slot];
+    return e->chain.slots[slot].type;
+}
+
+static void engine_effective_route(const FrostEngine *e, unsigned *types, unsigned *order, unsigned *pre_count) {
+    unsigned i;
+    if (e->pending_preset_queued) {
+        for (i = 0; i < FROST_SLOTS; ++i) {
+            types[i] = (unsigned)e->queued_preset.types[i];
+            order[i] = (unsigned)e->queued_preset.order[i];
+        }
+        *pre_count = e->queued_preset.pre_count;
+    } else if (e->pending_route_flag) {
+        for (i = 0; i < FROST_SLOTS; ++i) {
+            types[i] = e->pending_route_types[i];
+            order[i] = e->pending_route_order[i];
+        }
+        *pre_count = e->pending_route_pre;
+    } else if (e->chain.transition != FROST_ROUTE_IDLE) {
+        for (i = 0; i < FROST_SLOTS; ++i) {
+            types[i] = e->chain.pending_types[i];
+            order[i] = e->chain.pending_order[i];
+        }
+        *pre_count = e->chain.pending_pre_count;
+    } else {
+        for (i = 0; i < FROST_SLOTS; ++i) {
+            types[i] = e->chain.slots[i].type;
+            order[i] = e->chain.order[i];
+        }
+        *pre_count = e->chain.pre_count;
+    }
+}
+
+static void engine_clear_individual_queues(FrostEngine *e) {
+    e->pending_enable_mask = 0;
+    memset(e->pending_param_mask, 0, sizeof(e->pending_param_mask));
+    e->pending_ir_mask = 0;
+    e->pending_route_flag = 0;
 }
 
 /* Bind/unbind Frost's process-global DSP state to/from this engine instance */
@@ -220,6 +360,22 @@ static void engine_sync_fcm_rx(FrostEngine *e) {
     }
 }
 
+static void engine_reset_staged(FrostEngine *e) {
+    unsigned i;
+    memset(&e->staged, 0, sizeof(e->staged));
+    e->staged.version = FROST_PRESET_VERSION_EXTENDED;
+    e->staged.sample_rate = 44100u;
+    e->staged.pre_count = FROST_SLOTS;
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        e->staged.types[i] = (uint8_t)FROST_EMPTY;
+        e->staged.order[i] = (uint8_t)i;
+        e->staged.enabled[i] = 0u;
+        e->staged.bypass[i] = 0u;
+        e->staged_ir_present[i] = 0u;
+        e->staged_ir_taps[i] = 0u;
+    }
+}
+
 static void engine_init_internal(FrostEngine *e) {
     unsigned i;
     memset(e, 0, sizeof(*e));
@@ -235,6 +391,7 @@ static void engine_init_internal(FrostEngine *e) {
     e->global_bypass = 0u;
     e->bpm = 120.0f;
     geq_init(&e->geq);
+    engine_reset_staged(e);
 
     engine_enter_globals(e);
     frost_chain_init(&e->chain);
@@ -255,29 +412,66 @@ static void engine_init_internal(FrostEngine *e) {
 static void engine_flush_pending(FrostEngine *e) {
     unsigned i, j;
     if (e->chain.transition != FROST_ROUTE_IDLE) return;
+
+    /* An active transition just finished -> mark its revision as applied */
+    if (e->applied_revision != e->active_transition_revision) {
+        e->applied_revision = e->active_transition_revision;
+    }
+
+    /* Priority 1: A newer full transactional FrostPreset superseded while busy */
+    if (e->pending_preset_queued) {
+        e->pending_preset_queued = 0;
+        if (frost_chain_request_preset(&e->chain, &e->queued_preset)) {
+            e->active_transition_revision = e->queued_revision;
+            if (e->chain.transition != FROST_ROUTE_IDLE) return;
+        } else {
+            e->last_error = FROST_ERR_INVALID_PRESET;
+        }
+    }
+
+    /* Priority 2: A queued individual route change */
     if (e->pending_route_flag) {
         e->pending_route_flag = 0;
         (void)frost_chain_request_route(&e->chain, e->pending_route_types,
                                         e->pending_route_order, e->pending_route_pre);
         if (e->chain.transition != FROST_ROUTE_IDLE) return;
     }
+
+    /* Priority 3: Type-safe queued parameters, enables, and IR loads */
     for (i = 0; i < FROST_SLOTS; ++i) {
+        unsigned cur_type = e->chain.slots[i].type;
         if (e->pending_param_mask[i]) {
             for (j = 0; j < FROST_PARAMETERS; ++j) {
                 if (e->pending_param_mask[i] & (1u << j)) {
-                    (void)frost_chain_set(&e->chain, i, j, e->pending_param_val[i][j]);
+                    if (cur_type == (unsigned)e->pending_param_type[i][j]) {
+                        (void)frost_chain_set(&e->chain, i, j, e->pending_param_val[i][j]);
+                    }
                 }
             }
             e->pending_param_mask[i] = 0;
         }
         if (e->pending_enable_mask & (1u << i)) {
-            (void)frost_chain_enable(&e->chain, i, e->pending_enable_val[i]);
+            if (cur_type == (unsigned)e->pending_enable_type[i] && cur_type != FROST_EMPTY) {
+                (void)frost_chain_enable(&e->chain, i, e->pending_enable_val[i]);
+            }
             e->pending_enable_mask &= (uint8_t)~(1u << i);
         }
+        if (e->pending_ir_mask & (1u << i)) {
+            if (cur_type == FROST_IR) {
+                (void)frost_chain_load_ir(&e->chain, i, e->pending_ir_coeffs[i], e->pending_ir_taps[i]);
+            }
+            e->pending_ir_mask &= (uint8_t)~(1u << i);
+        }
+    }
+
+    /* Priority 4: Queued global IR bypass toggle */
+    if (e->pending_ir_bypass_queued) {
+        e->pending_ir_bypass_queued = 0;
+        (void)frost_chain_request_ir_bypass(&e->chain, e->pending_ir_bypass_val);
     }
 }
 
-/* ---- Core Metadata ---- */
+/* ---- Core Metadata & Identity ---- */
 
 FROST_EXPORT int frost_wasm_api_version(void) { return FROST_WASM_API_VERSION; }
 FROST_EXPORT int frost_wasm_get_native_sample_rate(void) { return 44100; }
@@ -290,6 +484,8 @@ FROST_EXPORT int frost_wasm_get_max_ir_workspaces(void) { return (int)FROST_IR_W
 FROST_EXPORT int frost_wasm_get_max_delay_workspaces(void) { return (int)FROST_DELAY_WORKSPACES; }
 FROST_EXPORT int frost_wasm_get_max_mod_workspaces(void) { return (int)FROST_MOD_WORKSPACES; }
 FROST_EXPORT int frost_wasm_get_max_reverb_workspaces(void) { return (int)FROST_REVERB_WORKSPACES; }
+FROST_EXPORT const char *frost_wasm_get_dsp_version_ptr(void) { return g_dsp_version; }
+FROST_EXPORT int frost_wasm_get_dsp_version_len(void) { return (int)(sizeof(g_dsp_version) - 1u); }
 
 /* ---- Lifecycle ---- */
 
@@ -482,32 +678,259 @@ FROST_EXPORT int frost_wasm_process(int handle, int num_frames, int is_stereo_in
     return (int)ok_all;
 }
 
-/* ---- Chain & Routing ---- */
+/* ---- Atomic Transactional Rig Staging (FrostPreset) ---- */
 
-static int check_types_constraints(const unsigned *types) {
-    unsigned i, irs = 0, delays = 0, mods = 0, reverbs = 0;
-    for (i = 0; i < FROST_SLOTS; ++i) {
-        unsigned t = types[i];
-        if (t == FROST_EMPTY) continue;
-        if (!frost_effect_find(t)) return FROST_ERR_INVALID_TYPE;
-        if (t == FROST_IR && ++irs > FROST_IR_WORKSPACES) return FROST_ERR_LIMIT_IR;
-        if (frost_type_is_delay(t) && ++delays > FROST_DELAY_WORKSPACES) return FROST_ERR_LIMIT_DELAY;
-        if (frost_type_is_modulation(t) && ++mods > FROST_MOD_WORKSPACES) return FROST_ERR_LIMIT_MOD;
-        if (frost_type_is_reverb(t) && ++reverbs > FROST_REVERB_WORKSPACES) return FROST_ERR_LIMIT_REVERB;
-    }
-    return FROST_ERR_OK;
+FROST_EXPORT int frost_wasm_stage_reset(int handle) {
+    FrostEngine *e = get_engine(handle);
+    if (!e) return 0;
+    engine_reset_staged(e);
+    e->last_error = FROST_ERR_OK;
+    return 1;
 }
+
+FROST_EXPORT int frost_wasm_stage_slot(int handle, int slot, int effect_type, int enabled, int bypass_policy) {
+    FrostEngine *e = get_engine(handle);
+    const FrostEffect *d = 0;
+    unsigned j;
+    if (!e) return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (enabled != 0 && enabled != 1) { e->last_error = FROST_ERR_INVALID_VALUE; return 0; }
+    if (bypass_policy < 0 || bypass_policy > (int)FROST_BYPASS_CUT_AND_SUSPEND) {
+        e->last_error = FROST_ERR_INVALID_POLICY;
+        return 0;
+    }
+    if ((unsigned)effect_type != FROST_EMPTY) {
+        d = frost_effect_find((unsigned)effect_type);
+        if (!d) { e->last_error = FROST_ERR_INVALID_TYPE; return 0; }
+    } else if (enabled != 0) {
+        e->last_error = FROST_ERR_INVALID_VALUE;
+        return 0;
+    }
+
+    e->staged.types[slot] = (uint8_t)effect_type;
+    e->staged.enabled[slot] = (uint8_t)enabled;
+    e->staged.bypass[slot] = (uint8_t)bypass_policy;
+    e->staged_ir_present[slot] = 0u;
+    e->staged_ir_taps[slot] = 0u;
+    for (j = 0; j < FROST_PARAMETERS; ++j) {
+        e->staged.parameters[slot][j] = (d && j < d->parameter_count) ? d->parameters[j].initial : 0.0f;
+    }
+    e->last_error = FROST_ERR_OK;
+    return 1;
+}
+
+FROST_EXPORT int frost_wasm_stage_order(int handle, int o0, int o1, int o2, int o3, int o4, int o5, int pre_count) {
+    FrostEngine *e = get_engine(handle);
+    unsigned order[FROST_SLOTS], i;
+    int err;
+    if (!e) return 0;
+    if (o0 < 0 || o1 < 0 || o2 < 0 || o3 < 0 || o4 < 0 || o5 < 0 || pre_count < 0) {
+        e->last_error = FROST_ERR_INVALID_ORDER;
+        return 0;
+    }
+    order[0] = (unsigned)o0; order[1] = (unsigned)o1; order[2] = (unsigned)o2;
+    order[3] = (unsigned)o3; order[4] = (unsigned)o4; order[5] = (unsigned)o5;
+    err = validate_order_array(order, (unsigned)pre_count);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+    for (i = 0; i < FROST_SLOTS; ++i) e->staged.order[i] = (uint8_t)order[i];
+    e->staged.pre_count = (unsigned)pre_count;
+    e->last_error = FROST_ERR_OK;
+    return 1;
+}
+
+FROST_EXPORT int frost_wasm_stage_control(int handle, int slot, int param, int knob_value) {
+    FrostEngine *e = get_engine(handle);
+    unsigned type;
+    float dsp_val;
+    int err;
+    if (!e) return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (param < 0 || param >= (int)FROST_PARAMETERS) { e->last_error = FROST_ERR_INVALID_PARAM; return 0; }
+    type = (unsigned)e->staged.types[slot];
+    if (type == FROST_EMPTY || type >= FROST_EFFECTS) { e->last_error = FROST_ERR_INVALID_TYPE; return 0; }
+    dsp_val = frost_control_to_dsp(type, (unsigned)param, knob_value);
+    err = validate_param_for_type(type, (unsigned)param, dsp_val);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+    e->staged.parameters[slot][param] = dsp_val;
+    e->last_error = FROST_ERR_OK;
+    return 1;
+}
+
+FROST_EXPORT int frost_wasm_stage_ir(int handle, int slot, int taps) {
+    FrostEngine *e = get_engine(handle);
+    int err;
+    unsigned i;
+    if (!e) return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if ((unsigned)e->staged.types[slot] != FROST_IR) { e->last_error = FROST_ERR_NOT_IR_SLOT; return 0; }
+    if (taps < 1 || taps > (int)FROST_IR_MAX) { e->last_error = FROST_ERR_INVALID_IR; return 0; }
+    err = validate_ir_coeffs(e->ir_scratch, (unsigned)taps);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+    for (i = 0; i < (unsigned)taps; ++i) e->staged_ir_coeffs[slot][i] = e->ir_scratch[i];
+    for (; i < FROST_IR_MAX; ++i) e->staged_ir_coeffs[slot][i] = 0.0f;
+    e->staged_ir_taps[slot] = (unsigned)taps;
+    e->staged_ir_present[slot] = 1u;
+    e->last_error = FROST_ERR_OK;
+    return 1;
+}
+
+FROST_EXPORT int frost_wasm_stage_diagnostic_ir(int handle, int slot, int taps) {
+    FrostEngine *e = get_engine(handle);
+    unsigned i;
+    if (!e) return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if ((unsigned)e->staged.types[slot] != FROST_IR) { e->last_error = FROST_ERR_NOT_IR_SLOT; return 0; }
+    if (taps == 1) {
+        e->ir_scratch[0] = 1.0f;
+        return frost_wasm_stage_ir(handle, slot, 1);
+    }
+    if (taps < 1 || taps > (int)FROST_IR_MAX) { e->last_error = FROST_ERR_INVALID_IR; return 0; }
+    for (i = 0; i < (unsigned)taps; ++i) e->ir_scratch[i] = frost_test_ir[i];
+    return frost_wasm_stage_ir(handle, slot, taps);
+}
+
+FROST_EXPORT int frost_wasm_commit_staged(int handle, uint32_t revision, int cold) {
+    FrostEngine *e = get_engine(handle);
+    unsigned types[FROST_SLOTS], order[FROST_SLOTS], i, j, ir_bank = 0u;
+    int err, ok = 0;
+    if (!e) return 0;
+
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        types[i] = (unsigned)e->staged.types[i];
+        order[i] = (unsigned)e->staged.order[i];
+    }
+    err = check_types_constraints(types);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+    err = validate_order_array(order, e->staged.pre_count);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+
+    /* Pack staged IRs in ascending stable slot-ID order matching engine/preset.c */
+    for (i = 0; i < FROST_PRESET_IRS; ++i) {
+        e->staged.ir_taps[i] = 0u;
+        memset(e->staged.ir_coefficients[i], 0, sizeof(e->staged.ir_coefficients[i]));
+    }
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        if (types[i] == FROST_IR) {
+            if (ir_bank >= FROST_PRESET_IRS) { e->last_error = FROST_ERR_LIMIT_IR; return 0; }
+            if (!e->staged_ir_present[i] || e->staged_ir_taps[i] == 0u) {
+                e->last_error = FROST_ERR_INVALID_IR;
+                return 0;
+            }
+            err = validate_ir_coeffs(e->staged_ir_coeffs[i], e->staged_ir_taps[i]);
+            if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+            e->staged.ir_taps[ir_bank] = e->staged_ir_taps[i];
+            for (j = 0; j < e->staged_ir_taps[i]; ++j) {
+                e->staged.ir_coefficients[ir_bank][j] = e->staged_ir_coeffs[i][j];
+            }
+            ++ir_bank;
+        }
+    }
+
+    e->staged.version = FROST_PRESET_VERSION_EXTENDED;
+    e->staged.sample_rate = 44100u;
+
+    /* Validate all parameters upfront before touching live state */
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        if (types[i] == FROST_EMPTY) {
+            if (e->staged.enabled[i] != 0u) { e->last_error = FROST_ERR_INVALID_VALUE; return 0; }
+            for (j = 0; j < FROST_PARAMETERS; ++j) e->staged.parameters[i][j] = 0.0f;
+        } else {
+            const FrostEffect *d = frost_effect_find(types[i]);
+            if (!d) { e->last_error = FROST_ERR_INVALID_TYPE; return 0; }
+            for (j = 0; j < d->parameter_count; ++j) {
+                err = validate_param_for_type(types[i], j, e->staged.parameters[i][j]);
+                if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+            }
+            for (; j < FROST_PARAMETERS; ++j) e->staged.parameters[i][j] = 0.0f;
+        }
+    }
+
+    engine_clear_individual_queues(e);
+    engine_enter_globals(e);
+
+    if (cold || !e->chain.started) {
+        /* Cold atomic configure: instant with zero fade */
+        e->chain.started = 0;
+        e->chain.transition = FROST_ROUTE_IDLE;
+        e->chain.pending_preset_active = 0;
+        ok = frost_chain_configure(&e->chain, types, FROST_SLOTS);
+        if (ok) {
+            unsigned b = 0u;
+            for (i = 0; i < FROST_SLOTS; ++i) {
+                FrostInstance *sl = &e->chain.slots[i];
+                e->chain.order[i] = order[i];
+                sl->bypass_policy = e->staged.bypass[i];
+                if (types[i] != FROST_EMPTY) {
+                    const FrostEffect *d = frost_effect_find(types[i]);
+                    sl->wet = sl->wet_target = sl->current[FROST_PARAMETERS] = (float)e->staged.enabled[i];
+                    sl->suspended = (sl->bypass_policy == FROST_BYPASS_CUT_AND_SUSPEND && !e->staged.enabled[i]) ? 1u : 0u;
+                    for (j = 0; d && j < d->parameter_count; ++j) {
+                        sl->target[j] = sl->current[j] = e->staged.parameters[i][j];
+                    }
+                    if (types[i] == FROST_IR) {
+                        if (!frost_chain_load_ir(&e->chain, i, e->staged.ir_coefficients[b], e->staged.ir_taps[b])) {
+                            ok = 0;
+                            break;
+                        }
+                        ++b;
+                    }
+                }
+            }
+            e->chain.pre_count = e->staged.pre_count;
+            /* Refresh stereo side-routing state */
+            if (ok) {
+                frost_side_route(&e->chain, 0);
+                e->pending_preset_queued = 0;
+                e->applied_revision = revision;
+                e->pending_revision = revision;
+                e->active_transition_revision = revision;
+            }
+        }
+        if (!ok) e->last_error = FROST_ERR_INVALID_PRESET;
+    } else if (e->chain.transition != FROST_ROUTE_IDLE) {
+        /* Transition already in flight: store superseding atomic preset */
+        e->queued_preset = e->staged;
+        e->queued_revision = revision;
+        e->pending_preset_queued = 1;
+        e->pending_revision = revision;
+        ok = 1;
+    } else {
+        /* Running & idle: commit atomically inside Frost's native 256-sample silent fade */
+        ok = frost_chain_request_preset(&e->chain, &e->staged);
+        if (ok) {
+            e->pending_preset_queued = 0;
+            e->pending_revision = revision;
+            e->active_transition_revision = revision;
+        } else {
+            e->last_error = FROST_ERR_INVALID_PRESET;
+        }
+    }
+
+    engine_leave_globals(e);
+    if (ok) e->last_error = FROST_ERR_OK;
+    return ok;
+}
+
+FROST_EXPORT uint32_t frost_wasm_get_applied_revision(int handle) {
+    FrostEngine *e = get_engine(handle);
+    return e ? e->applied_revision : 0u;
+}
+
+FROST_EXPORT uint32_t frost_wasm_get_pending_revision(int handle) {
+    FrostEngine *e = get_engine(handle);
+    return e ? e->pending_revision : 0u;
+}
+
+/* ---- Chain & Routing ---- */
 
 FROST_EXPORT int frost_wasm_check_slot_admit(int handle, int slot, int effect_type) {
     FrostEngine *e = get_engine(handle);
-    unsigned types[FROST_SLOTS], i;
-    int err;
+    unsigned types[FROST_SLOTS], order[FROST_SLOTS], pre_count;
     if (!e) return FROST_ERR_INVALID_HANDLE;
     if (slot < 0 || slot >= (int)FROST_SLOTS) return FROST_ERR_INVALID_SLOT;
-    for (i = 0; i < FROST_SLOTS; ++i) types[i] = e->chain.slots[i].type;
+    engine_effective_route(e, types, order, &pre_count);
     types[slot] = (unsigned)effect_type;
-    err = check_types_constraints(types);
-    return err;
+    return check_types_constraints(types);
 }
 
 FROST_EXPORT int frost_wasm_configure_cold(int handle, int t0, int t1, int t2, int t3, int t4, int t5) {
@@ -522,25 +945,22 @@ FROST_EXPORT int frost_wasm_configure_cold(int handle, int t0, int t1, int t2, i
     engine_enter_globals(e);
     e->chain.started = 0;
     e->chain.transition = FROST_ROUTE_IDLE;
+    e->chain.pending_preset_active = 0;
     ok = frost_chain_configure(&e->chain, types, FROST_SLOTS);
     engine_leave_globals(e);
-    e->pending_enable_mask = 0;
-    memset(e->pending_param_mask, 0, sizeof(e->pending_param_mask));
-    e->pending_route_flag = 0;
+    engine_clear_individual_queues(e);
+    e->pending_preset_queued = 0;
     e->last_error = ok ? FROST_ERR_OK : FROST_ERR_INVALID_TYPE;
     return ok;
 }
 
 FROST_EXPORT int frost_wasm_set_slot_effect(int handle, int slot, int effect_type) {
     FrostEngine *e = get_engine(handle);
-    unsigned types[FROST_SLOTS], order[FROST_SLOTS], i;
+    unsigned types[FROST_SLOTS], order[FROST_SLOTS], pre_count, i;
     int err, ok;
     if (!e) return 0;
     if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
-    for (i = 0; i < FROST_SLOTS; ++i) {
-        types[i] = e->pending_route_flag ? e->pending_route_types[i] : e->chain.slots[i].type;
-        order[i] = e->pending_route_flag ? e->pending_route_order[i] : e->chain.order[i];
-    }
+    engine_effective_route(e, types, order, &pre_count);
     types[slot] = (unsigned)effect_type;
     err = check_types_constraints(types);
     if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
@@ -548,17 +968,25 @@ FROST_EXPORT int frost_wasm_set_slot_effect(int handle, int slot, int effect_typ
     /* Clear any queued edits for the replaced slot */
     e->pending_param_mask[slot] = 0;
     e->pending_enable_mask &= (uint8_t)~(1u << slot);
+    e->pending_ir_mask &= (uint8_t)~(1u << slot);
+    e->pending_preset_queued = 0;
 
     engine_enter_globals(e);
     if (!e->chain.started) {
-        /* Cold path: configure immediately preserving order & other slots' params/enable */
-        unsigned old_en[FROST_SLOTS];
+        /* Cold path: configure immediately preserving order & other slots' params/enable/IR */
+        unsigned old_en[FROST_SLOTS], old_t[FROST_SLOTS], j;
         float old_p[FROST_SLOTS][FROST_PARAMETERS];
-        unsigned old_t[FROST_SLOTS], j;
+        unsigned old_ir_taps[FROST_SLOTS];
+        float old_ir_coeffs[FROST_SLOTS][FROST_IR_MAX];
         for (i = 0; i < FROST_SLOTS; ++i) {
             old_t[i] = e->chain.slots[i].type;
             old_en[i] = (unsigned)(e->chain.slots[i].wet_target >= 0.5f);
+            old_ir_taps[i] = 0u;
             for (j = 0; j < FROST_PARAMETERS; ++j) old_p[i][j] = e->chain.slots[i].target[j];
+            if (old_t[i] == FROST_IR && e->chain.slots[i].state.ir) {
+                old_ir_taps[i] = e->chain.slots[i].state.ir->taps;
+                for (j = 0; j < old_ir_taps[i]; ++j) old_ir_coeffs[i][j] = e->chain.slots[i].state.ir->coefficients[j];
+            }
         }
         ok = frost_chain_configure(&e->chain, types, FROST_SLOTS);
         if (ok) {
@@ -570,29 +998,35 @@ FROST_EXPORT int frost_wasm_set_slot_effect(int handle, int slot, int effect_typ
                     for (j = 0; d && j < d->parameter_count; ++j) {
                         e->chain.slots[i].target[j] = e->chain.slots[i].current[j] = old_p[i][j];
                     }
+                    if (types[i] == FROST_IR && old_ir_taps[i] > 0u) {
+                        (void)frost_chain_load_ir(&e->chain, i, old_ir_coeffs[i], old_ir_taps[i]);
+                    }
                 }
             }
             if (types[slot] != FROST_EMPTY) {
                 e->chain.slots[slot].wet = e->chain.slots[slot].wet_target = 1.0f;
             }
+            frost_side_route(&e->chain, 0);
         }
     } else if (e->chain.transition != FROST_ROUTE_IDLE) {
         for (i = 0; i < FROST_SLOTS; ++i) {
             e->pending_route_types[i] = types[i];
             e->pending_route_order[i] = order[i];
         }
-        e->pending_route_pre = e->chain.pre_count;
+        e->pending_route_pre = pre_count;
         e->pending_route_flag = 1;
         if (types[slot] != FROST_EMPTY) {
             e->pending_enable_mask |= (uint8_t)(1u << slot);
             e->pending_enable_val[slot] = 1u;
+            e->pending_enable_type[slot] = (uint8_t)types[slot];
         }
         ok = 1;
     } else {
-        ok = frost_chain_request_route(&e->chain, types, order, e->chain.pre_count);
+        ok = frost_chain_request_route(&e->chain, types, order, pre_count);
         if (ok && types[slot] != FROST_EMPTY) {
             e->pending_enable_mask |= (uint8_t)(1u << slot);
             e->pending_enable_val[slot] = 1u;
+            e->pending_enable_type[slot] = (uint8_t)types[slot];
         }
     }
     engine_leave_globals(e);
@@ -602,15 +1036,28 @@ FROST_EXPORT int frost_wasm_set_slot_effect(int handle, int slot, int effect_typ
 
 FROST_EXPORT int frost_wasm_set_slot_enabled(int handle, int slot, int enabled) {
     FrostEngine *e = get_engine(handle);
+    unsigned eff_type;
     int ok;
     if (!e) return 0;
-    if (slot < 0 || slot >= (int)FROST_SLOTS || (enabled != 0 && enabled != 1)) {
-        e->last_error = FROST_ERR_INVALID_VALUE;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (enabled != 0 && enabled != 1) { e->last_error = FROST_ERR_INVALID_VALUE; return 0; }
+
+    eff_type = engine_effective_slot_type(e, (unsigned)slot);
+    if (eff_type == FROST_EMPTY) {
+        if (enabled == 0) { e->last_error = FROST_ERR_OK; return 1; }
+        e->last_error = FROST_ERR_INVALID_SLOT;
         return 0;
+    }
+
+    if (e->pending_preset_queued) {
+        e->queued_preset.enabled[slot] = (uint8_t)enabled;
+        e->last_error = FROST_ERR_OK;
+        return 1;
     }
     if (e->chain.transition != FROST_ROUTE_IDLE || e->pending_route_flag) {
         e->pending_enable_mask |= (uint8_t)(1u << slot);
         e->pending_enable_val[slot] = (uint8_t)enabled;
+        e->pending_enable_type[slot] = (uint8_t)eff_type;
         e->last_error = FROST_ERR_OK;
         return 1;
     }
@@ -624,18 +1071,15 @@ FROST_EXPORT int frost_wasm_set_slot_enabled(int handle, int slot, int enabled) 
 
 FROST_EXPORT int frost_wasm_move_slot(int handle, int from_pos, int to_pos) {
     FrostEngine *e = get_engine(handle);
-    unsigned types[FROST_SLOTS], order[FROST_SLOTS], i, moved;
+    unsigned types[FROST_SLOTS], order[FROST_SLOTS], pre_count, i, moved;
     int ok;
     if (!e) return 0;
     if (from_pos < 0 || from_pos >= (int)FROST_SLOTS || to_pos < 0 || to_pos >= (int)FROST_SLOTS) {
         e->last_error = FROST_ERR_INVALID_SLOT;
         return 0;
     }
-    if (from_pos == to_pos) return 1;
-    for (i = 0; i < FROST_SLOTS; ++i) {
-        types[i] = e->pending_route_flag ? e->pending_route_types[i] : e->chain.slots[i].type;
-        order[i] = e->pending_route_flag ? e->pending_route_order[i] : e->chain.order[i];
-    }
+    if (from_pos == to_pos) { e->last_error = FROST_ERR_OK; return 1; }
+    engine_effective_route(e, types, order, &pre_count);
     moved = order[from_pos];
     if (from_pos < to_pos) {
         for (i = (unsigned)from_pos; i < (unsigned)to_pos; ++i) order[i] = order[i + 1];
@@ -644,20 +1088,27 @@ FROST_EXPORT int frost_wasm_move_slot(int handle, int from_pos, int to_pos) {
     }
     order[to_pos] = moved;
 
+    if (e->pending_preset_queued) {
+        for (i = 0; i < FROST_SLOTS; ++i) e->queued_preset.order[i] = (uint8_t)order[i];
+        e->last_error = FROST_ERR_OK;
+        return 1;
+    }
+
     engine_enter_globals(e);
     if (!e->chain.started) {
         for (i = 0; i < FROST_SLOTS; ++i) e->chain.order[i] = order[i];
+        frost_side_route(&e->chain, 0);
         ok = 1;
     } else if (e->chain.transition != FROST_ROUTE_IDLE) {
         for (i = 0; i < FROST_SLOTS; ++i) {
             e->pending_route_types[i] = types[i];
             e->pending_route_order[i] = order[i];
         }
-        e->pending_route_pre = e->chain.pre_count;
+        e->pending_route_pre = pre_count;
         e->pending_route_flag = 1;
         ok = 1;
     } else {
-        ok = frost_chain_request_route(&e->chain, types, order, e->chain.pre_count);
+        ok = frost_chain_request_route(&e->chain, types, order, pre_count);
     }
     engine_leave_globals(e);
     e->last_error = ok ? FROST_ERR_OK : FROST_ERR_BUSY;
@@ -672,18 +1123,36 @@ FROST_EXPORT int frost_wasm_set_route(int handle,
     unsigned types[FROST_SLOTS], order[FROST_SLOTS], i;
     int err, ok;
     if (!e) return 0;
+    if (o0 < 0 || o1 < 0 || o2 < 0 || o3 < 0 || o4 < 0 || o5 < 0 || pre_count < 0) {
+        e->last_error = FROST_ERR_INVALID_ORDER;
+        return 0;
+    }
     types[0] = (unsigned)t0; types[1] = (unsigned)t1; types[2] = (unsigned)t2;
     types[3] = (unsigned)t3; types[4] = (unsigned)t4; types[5] = (unsigned)t5;
     order[0] = (unsigned)o0; order[1] = (unsigned)o1; order[2] = (unsigned)o2;
     order[3] = (unsigned)o3; order[4] = (unsigned)o4; order[5] = (unsigned)o5;
     err = check_types_constraints(types);
     if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+    err = validate_order_array(order, (unsigned)pre_count);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+
+    /* Drop stale pending edits for any slot whose effective type changes */
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        if (engine_effective_slot_type(e, i) != types[i]) {
+            e->pending_param_mask[i] = 0;
+            e->pending_enable_mask &= (uint8_t)~(1u << i);
+            e->pending_ir_mask &= (uint8_t)~(1u << i);
+        }
+    }
+    e->pending_preset_queued = 0;
+
     engine_enter_globals(e);
     if (!e->chain.started) {
         ok = frost_chain_configure(&e->chain, types, FROST_SLOTS);
         if (ok) {
             for (i = 0; i < FROST_SLOTS; ++i) e->chain.order[i] = order[i];
             e->chain.pre_count = (unsigned)pre_count;
+            frost_side_route(&e->chain, 0);
         }
     } else if (e->chain.transition != FROST_ROUTE_IDLE) {
         for (i = 0; i < FROST_SLOTS; ++i) {
@@ -705,6 +1174,11 @@ FROST_EXPORT int frost_wasm_set_bypass_policy(int handle, int slot, int policy) 
     FrostEngine *e = get_engine(handle);
     int ok;
     if (!e) return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (policy < 0 || policy > (int)FROST_BYPASS_CUT_AND_SUSPEND) {
+        e->last_error = FROST_ERR_INVALID_POLICY;
+        return 0;
+    }
     engine_enter_globals(e);
     if (!e->chain.started) ok = frost_chain_set_bypass_policy(&e->chain, (unsigned)slot, (unsigned)policy);
     else ok = frost_chain_request_bypass_policy(&e->chain, (unsigned)slot, (unsigned)policy);
@@ -731,6 +1205,17 @@ FROST_EXPORT int frost_wasm_get_slot_order(int handle, int pos) {
     return (int)e->chain.order[pos];
 }
 
+FROST_EXPORT int frost_wasm_get_slot_bypass_policy(int handle, int slot) {
+    FrostEngine *e = get_engine(handle);
+    if (!e || slot < 0 || slot >= (int)FROST_SLOTS) return 0;
+    return (int)e->chain.slots[slot].bypass_policy;
+}
+
+FROST_EXPORT int frost_wasm_get_pre_count(int handle) {
+    FrostEngine *e = get_engine(handle);
+    return e ? (int)e->chain.pre_count : 0;
+}
+
 FROST_EXPORT int frost_wasm_get_transition_state(int handle) {
     FrostEngine *e = get_engine(handle);
     return e ? (int)e->chain.transition : 0;
@@ -740,15 +1225,25 @@ FROST_EXPORT int frost_wasm_get_transition_state(int handle) {
 
 FROST_EXPORT int frost_wasm_set_parameter(int handle, int slot, int param, float dsp_value) {
     FrostEngine *e = get_engine(handle);
-    int ok;
+    unsigned eff_type;
+    int err, ok;
     if (!e) return 0;
-    if (slot < 0 || slot >= (int)FROST_SLOTS || param < 0 || param >= (int)FROST_PARAMETERS || !is_finite_f(dsp_value)) {
-        e->last_error = FROST_ERR_INVALID_PARAM;
-        return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (param < 0 || param >= (int)FROST_PARAMETERS) { e->last_error = FROST_ERR_INVALID_PARAM; return 0; }
+
+    eff_type = engine_effective_slot_type(e, (unsigned)slot);
+    err = validate_param_for_type(eff_type, (unsigned)param, dsp_value);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+
+    if (e->pending_preset_queued) {
+        e->queued_preset.parameters[slot][param] = dsp_value;
+        e->last_error = FROST_ERR_OK;
+        return 1;
     }
     if (e->chain.transition != FROST_ROUTE_IDLE || e->pending_route_flag) {
         e->pending_param_mask[slot] |= (uint8_t)(1u << param);
         e->pending_param_val[slot][param] = dsp_value;
+        e->pending_param_type[slot][param] = (uint8_t)eff_type;
         e->last_error = FROST_ERR_OK;
         return 1;
     }
@@ -778,9 +1273,11 @@ FROST_EXPORT int frost_wasm_set_control_value(int handle, int slot, int param, i
     FrostEngine *e = get_engine(handle);
     unsigned type;
     float dsp_val;
-    if (!e || slot < 0 || slot >= (int)FROST_SLOTS) return 0;
-    type = e->pending_route_flag ? e->pending_route_types[slot] : e->chain.slots[slot].type;
-    if (type >= FROST_EFFECTS) return 0;
+    if (!e) return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (param < 0 || param >= (int)FROST_PARAMETERS) { e->last_error = FROST_ERR_INVALID_PARAM; return 0; }
+    type = engine_effective_slot_type(e, (unsigned)slot);
+    if (type >= FROST_EFFECTS) { e->last_error = FROST_ERR_INVALID_TYPE; return 0; }
     dsp_val = frost_control_to_dsp(type, (unsigned)param, knob_value);
     return frost_wasm_set_parameter(handle, slot, param, dsp_val);
 }
@@ -788,7 +1285,7 @@ FROST_EXPORT int frost_wasm_set_control_value(int handle, int slot, int param, i
 FROST_EXPORT int frost_wasm_get_control_value(int handle, int slot, int param) {
     FrostEngine *e = get_engine(handle);
     unsigned type;
-    if (!e || slot < 0 || slot >= (int)FROST_SLOTS) return 0;
+    if (!e || slot < 0 || slot >= (int)FROST_SLOTS || param < 0 || param >= (int)FROST_PARAMETERS) return 0;
     type = e->chain.slots[slot].type;
     if (type >= FROST_EFFECTS) return 0;
     return frost_control_from_dsp(type, (unsigned)param, e->chain.slots[slot].target[param]);
@@ -842,12 +1339,21 @@ FROST_EXPORT void frost_wasm_set_stereo_output(int handle, int stereo) {
 
 FROST_EXPORT void frost_wasm_set_ir_bypass(int handle, int bypassed) {
     FrostEngine *e = get_engine(handle);
+    unsigned val = bypassed ? 1u : 0u;
     if (!e) return;
     engine_enter_globals(e);
     if (!e->chain.started) {
-        frost_ir_bypass = bypassed ? 1u : 0u;
+        frost_ir_bypass = val;
+        e->pending_ir_bypass_queued = 0;
+    } else if (e->chain.transition != FROST_ROUTE_IDLE) {
+        /* Commit inside the active silent fade via Frost's native frost_ir_bypass_pending */
+        frost_ir_bypass_pending = val;
+        e->pending_ir_bypass_queued = 0;
     } else {
-        (void)frost_chain_request_ir_bypass(&e->chain, bypassed ? 1u : 0u);
+        if (!frost_chain_request_ir_bypass(&e->chain, val)) {
+            e->pending_ir_bypass_queued = 1;
+            e->pending_ir_bypass_val = (uint8_t)val;
+        }
     }
     engine_leave_globals(e);
 }
@@ -896,12 +1402,45 @@ FROST_EXPORT uint32_t frost_wasm_get_tuner_seq(int handle) {
 
 FROST_EXPORT int frost_wasm_load_ir(int handle, int slot, int taps) {
     FrostEngine *e = get_engine(handle);
-    int ok;
+    unsigned eff_type, i;
+    int err, ok;
     if (!e) return 0;
-    if (slot < 0 || slot >= (int)FROST_SLOTS || taps < 1 || taps > (int)FROST_IR_MAX) {
-        e->last_error = FROST_ERR_INVALID_IR;
-        return 0;
+    if (slot < 0 || slot >= (int)FROST_SLOTS) { e->last_error = FROST_ERR_INVALID_SLOT; return 0; }
+    if (taps < 1 || taps > (int)FROST_IR_MAX) { e->last_error = FROST_ERR_INVALID_IR; return 0; }
+
+    eff_type = engine_effective_slot_type(e, (unsigned)slot);
+    if (eff_type != FROST_IR) { e->last_error = FROST_ERR_NOT_IR_SLOT; return 0; }
+
+    err = validate_ir_coeffs(e->ir_scratch, (unsigned)taps);
+    if (err != FROST_ERR_OK) { e->last_error = err; return 0; }
+
+    if (e->pending_preset_queued) {
+        /* Update the exact IR bank inside the queued atomic FrostPreset */
+        unsigned bank = 0u, found = 0u;
+        for (i = 0; i < FROST_SLOTS; ++i) {
+            if ((unsigned)e->queued_preset.types[i] == FROST_IR) {
+                if (i == (unsigned)slot) { found = 1u; break; }
+                ++bank;
+            }
+        }
+        if (!found || bank >= FROST_PRESET_IRS) { e->last_error = FROST_ERR_NOT_IR_SLOT; return 0; }
+        e->queued_preset.ir_taps[bank] = (unsigned)taps;
+        for (i = 0; i < (unsigned)taps; ++i) e->queued_preset.ir_coefficients[bank][i] = e->ir_scratch[i];
+        for (; i < FROST_IR_MAX; ++i) e->queued_preset.ir_coefficients[bank][i] = 0.0f;
+        e->last_error = FROST_ERR_OK;
+        return 1;
     }
+
+    if (e->chain.transition != FROST_ROUTE_IDLE || e->pending_route_flag) {
+        /* Queue IR load so it executes immediately upon route transition completion */
+        for (i = 0; i < (unsigned)taps; ++i) e->pending_ir_coeffs[slot][i] = e->ir_scratch[i];
+        for (; i < FROST_IR_MAX; ++i) e->pending_ir_coeffs[slot][i] = 0.0f;
+        e->pending_ir_taps[slot] = (unsigned)taps;
+        e->pending_ir_mask |= (uint8_t)(1u << slot);
+        e->last_error = FROST_ERR_OK;
+        return 1;
+    }
+
     engine_enter_globals(e);
     ok = frost_chain_load_ir(&e->chain, (unsigned)slot, e->ir_scratch, (unsigned)taps);
     engine_leave_globals(e);
@@ -917,9 +1456,30 @@ FROST_EXPORT int frost_wasm_load_diagnostic_ir(int handle, int slot, int taps) {
         e->ir_scratch[0] = 1.0f;
         return frost_wasm_load_ir(handle, slot, 1);
     }
-    if (taps < 1 || taps > 512) taps = 512;
+    if (taps < 1 || taps > (int)FROST_IR_MAX) { e->last_error = FROST_ERR_INVALID_IR; return 0; }
     for (i = 0; i < (unsigned)taps; ++i) e->ir_scratch[i] = frost_test_ir[i];
     return frost_wasm_load_ir(handle, slot, taps);
+}
+
+FROST_EXPORT int frost_wasm_get_slot_ir_taps(int handle, int slot) {
+    FrostEngine *e = get_engine(handle);
+    if (!e || slot < 0 || slot >= (int)FROST_SLOTS) return 0;
+    if (e->chain.slots[slot].type != FROST_IR || !e->chain.slots[slot].state.ir) return 0;
+    return (int)e->chain.slots[slot].state.ir->taps;
+}
+
+FROST_EXPORT int frost_wasm_get_loaded_ir_count(int handle) {
+    FrostEngine *e = get_engine(handle);
+    int count = 0;
+    unsigned i;
+    if (!e) return 0;
+    for (i = 0; i < FROST_SLOTS; ++i) {
+        if (e->chain.slots[i].type == FROST_IR && e->chain.slots[i].state.ir &&
+            e->chain.slots[i].state.ir->taps > 0u) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 FROST_EXPORT int frost_wasm_load_fcm(int handle, int model_index) {

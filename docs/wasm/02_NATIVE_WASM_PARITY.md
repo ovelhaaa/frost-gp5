@@ -5,7 +5,7 @@
 - **DSP Core**: Unmodified Frost `0.1.1` C99 sources (`engine/` + `effects/`, 42 translation units) wrapped by `wasm/bindings/frost_wasm_api.c`.
 - **Native Reference Compiler**: `gcc -std=c99 -O2 -ffp-contract=off -DFROST_MOD_WORKSPACES=3u -DFROST_IR_FFT_PARTS=8u`
 - **WebAssembly Compiler**: `emcc -std=c99 -O3 -ffp-contract=off -DFROST_MOD_WORKSPACES=3u -DFROST_IR_FFT_PARTS=8u -s STANDALONE_WASM=1 --no-entry`
-- **WASM Binary Size**: 157,113 bytes (zero external runtime imports)
+- **WASM Binary Size**: 173,476 bytes (zero external runtime imports)
 - **Test Duration per Case**: 4096 frames (92.88 ms at 44,100 Hz)
 - **Pass Criteria**: Zero non-finite samples, identical guard fault counts, identical stereo side-channel flag, `maxAbs <= 1e-4`, `rmsErr <= 1e-5`.
 
@@ -25,16 +25,16 @@
 
 | Scenario | Max Abs Error | RMS Error | Correlation | Gain Diff (dB) | Side Active | Faults | WASM 4096-fr Time | Status |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `sig_impulse_ir512` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.44 ms | PASS |
-| `sig_sine_sl100` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.72 ms | PASS |
-| `sig_sweep_calieq` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.26 ms | PASS |
-| `sig_noise_rv6` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.30 ms | PASS |
-| `chain_clean_deluxe` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.63 ms | PASS |
-| `chain_highgain_stereo` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 1 | 0 | 2.57 ms | PASS |
-| `stereo_fold_rule` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.87 ms | PASS |
-| `param_bypass_reset` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.23 ms | PASS |
-| `block_size_128` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.03 ms | PASS |
-| `fcm_default_with_ir` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.76 ms | PASS |
+| `sig_impulse_ir512` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.04 ms | PASS |
+| `sig_sine_sl100` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.23 ms | PASS |
+| `sig_sweep_calieq` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.32 ms | PASS |
+| `sig_noise_rv6` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.37 ms | PASS |
+| `chain_clean_deluxe` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.88 ms | PASS |
+| `chain_highgain_stereo` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 1 | 0 | 5.64 ms | PASS |
+| `stereo_fold_rule` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.97 ms | PASS |
+| `param_bypass_reset` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.32 ms | PASS |
+| `block_size_128` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 1.21 ms | PASS |
+| `fcm_default_with_ir` | `0.00e+0` | `0.00e+0` | 1.00000000 | 0.000000 | 0 | 0 | 0.93 ms | PASS |
 
 ## 4. Per-Effect Parity Summary (All 66 Effects)
 

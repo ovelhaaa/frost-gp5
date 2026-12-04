@@ -1,20 +1,26 @@
 /**
- * Frost DSP Lab — Real-Time AudioWorklet Processor
+ * Frost DSP Lab — Real-Time AudioWorklet Processor (M1 Transactional Sync)
  *
  * Executes the unmodified C99 Frost DSP engine compiled to standalone WebAssembly
- * (frost_dsp.wasm) with:
+ * (frost_dsp.wasm, API v2) with:
  *   - Two independent WASM engine handles (A and B) for smooth A/B comparison
+ *   - Transactional applyRig(requestId, engine, revision, snapshot, irPayloads)
+ *     built on Frost's native atomic FrostPreset + frost_chain_request_preset()
+ *   - Introspection-backed rigPending / rigApplied / rigRejected confirmations
  *   - Exact 64-sample internal framing ring buffer (matching Frost GP-5 blocks)
  *   - Windowed-sinc sample-rate adapter when browser AudioContext != 44100 Hz
- *   - Built-in laboratory signal generator (sine, multitone, impulse, sweep, white, pink, silence)
- *   - Real metering, clipping latches, tuner readout, telemetry, and WAV recording capture
+ *   - Built-in laboratory signal generator, metering, tuner, telemetry, WAV capture
  *   - Optional monitoring safety limiter strictly external to the Frost DSP core
  *
- * Zero heap allocations inside process().
+ * Zero heap allocations inside the steady-state audio sample loop.
  */
 
 const FROST_FS = 44100;
 const FROST_BLOCK = 64;
+const FROST_SLOTS = 6;
+const FROST_EMPTY = 255;
+const FROST_IR_ID = 3;
+const EXPECTED_API_VERSION = 2;
 const RING_SIZE = 2048;
 const RING_MASK = RING_SIZE - 1;
 const SINC_HALF = 4; // 8-tap Blackman-windowed sinc
@@ -34,7 +40,7 @@ class RingResampler {
     this.bufL = new Float32Array(RING_SIZE);
     this.bufR = new Float32Array(RING_SIZE);
     this.writePos = 0;
-    this.readPos = 0; // fractional index
+    this.readPos = 0;
     this.available = 0;
   }
 
@@ -53,7 +59,7 @@ class RingResampler {
     this.available++;
   }
 
-  canRead(ratio) {
+  canRead() {
     return this.available >= SINC_HALF * 2 + 2 && (this.writePos - this.readPos) > SINC_HALF + 1;
   }
 
@@ -82,6 +88,13 @@ class RingResampler {
   }
 }
 
+function decodeAscii(buffer, ptr, len) {
+  const bytes = new Uint8Array(buffer, ptr, len);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+
 class FrostWorkletProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -95,11 +108,17 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     // Pre-allocated views into WASM linear memory
     this.views = { A: null, B: null };
 
+    // Transactional state per engine
+    this.pendingTx = { A: null, B: null };
+    this.pendingIndividualSync = { A: false, B: false };
+    this.rejectedCount = 0;
+    this.lastErrorCode = 0;
+
     // Sample-rate & block adapters (zero-alloc)
     this.hostRate = sampleRate;
     this.needsResample = Math.abs(this.hostRate - FROST_FS) > 0.5;
-    this.inRatio = this.hostRate / FROST_FS;   // host samples per 1 Frost sample
-    this.outRatio = FROST_FS / this.hostRate;  // Frost samples per 1 host sample
+    this.inRatio = this.hostRate / FROST_FS;
+    this.outRatio = FROST_FS / this.hostRate;
 
     this.inResampler = new RingResampler(2);
     this.outResampler = new RingResampler(2);
@@ -118,16 +137,15 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     this.directWrite = 0;
     this.directRead = 0;
 
-    // Prime rings for glitch-free alignment
     this.primeBuffers();
 
     // Audio routing & controls
-    this.sourceMode = 'player'; // 'live' | 'player' | 'generator'
-    this.liveChannelMode = 'mono-l'; // 'mono-l' | 'mono-r' | 'stereo'
+    this.sourceMode = 'player';
+    this.liveChannelMode = 'mono-l';
     this.liveInputGain = 1.0;
 
     // Signal generator state
-    this.genWaveform = 'sine'; // 'sine'|'multitone'|'impulse'|'sweep'|'white'|'pink'|'silence'
+    this.genWaveform = 'sine';
     this.genFreq = 440;
     this.genFreqCur = 440;
     this.genAmp = 0.25;
@@ -139,7 +157,7 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     this.pinkB = new Float32Array(7);
 
     // A/B & comparison state
-    this.compareMode = 'A'; // 'A' | 'B' | 'DRY'
+    this.compareMode = 'A';
     this.mixA = 1.0;
     this.mixB = 0.0;
     this.mixDry = 0.0;
@@ -155,7 +173,7 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     this.clipLatchedIn = false;
     this.clipLatchedOut = false;
 
-    // Metering accumulators (reset per telemetry frame)
+    // Metering accumulators
     this.inPeak = 0;
     this.inSqSum = 0;
     this.outPeakL = 0;
@@ -173,7 +191,7 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     this.timePeakMs = 0;
     this.timeCount = 0;
     this.telemetryCounter = 0;
-    this.telemetryInterval = Math.max(1, Math.round(this.hostRate / 128 / 25)); // ~25 Hz
+    this.telemetryInterval = Math.max(1, Math.round(this.hostRate / 128 / 25));
 
     // Real-time WAV recording buffers
     this.recording = false;
@@ -194,11 +212,9 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     this.directRead = 0;
 
     if (this.needsResample) {
-      // Pre-fill minimal filter pad so read can begin cleanly
       for (let i = 0; i < SINC_HALF + 2; i++) this.inResampler.push(0, 0);
       for (let i = 0; i < 64 + SINC_HALF + 2; i++) this.outResampler.push(0, 0);
     } else {
-      // Pre-prime 64 samples so 128-frame quantum aligns with 64-sample blocks
       this.directWrite = FROST_BLOCK;
     }
   }
@@ -208,21 +224,74 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       .then(({ instance }) => {
         const ex = instance.exports;
         if (ex._initialize) ex._initialize();
+
+        const required = [
+          'frost_wasm_api_version',
+          'frost_wasm_stage_reset',
+          'frost_wasm_stage_slot',
+          'frost_wasm_stage_order',
+          'frost_wasm_stage_control',
+          'frost_wasm_stage_ir',
+          'frost_wasm_stage_diagnostic_ir',
+          'frost_wasm_commit_staged',
+          'frost_wasm_get_applied_revision',
+          'frost_wasm_get_pending_revision',
+          'frost_wasm_get_slot_ir_taps',
+          'frost_wasm_get_loaded_ir_count',
+          'frost_wasm_get_dsp_version_ptr',
+          'frost_wasm_get_dsp_version_len',
+        ];
+        for (let i = 0; i < required.length; i++) {
+          if (typeof ex[required[i]] !== 'function') {
+            throw new Error(`Incompatible WASM binary: missing export "${required[i]}".`);
+          }
+        }
+
+        const apiVersion = ex.frost_wasm_api_version();
+        if (apiVersion !== EXPECTED_API_VERSION) {
+          throw new Error(`Incompatible WASM API version v${apiVersion} (expected v${EXPECTED_API_VERSION}).`);
+        }
+
+        const nativeSr = ex.frost_wasm_get_native_sample_rate();
+        const nativeBlock = ex.frost_wasm_get_native_block_size();
+        const slotCount = ex.frost_wasm_get_slot_count();
+        const effectCount = ex.frost_wasm_get_effect_count();
+        if (nativeSr !== FROST_FS || nativeBlock !== FROST_BLOCK || slotCount !== FROST_SLOTS) {
+          throw new Error(
+            `Incompatible WASM DSP geometry (sr=${nativeSr}, block=${nativeBlock}, slots=${slotCount}).`
+          );
+        }
+
+        const dspVersion = decodeAscii(
+          ex.memory.buffer,
+          ex.frost_wasm_get_dsp_version_ptr(),
+          ex.frost_wasm_get_dsp_version_len()
+        );
+
         this.ex = ex;
         this.mem = ex.memory.buffer;
         this.handleA = ex.frost_wasm_create_engine();
         this.handleB = ex.frost_wasm_create_engine();
-        ex.frost_wasm_prepare(this.handleA, FROST_FS, FROST_BLOCK);
-        ex.frost_wasm_prepare(this.handleB, FROST_FS, FROST_BLOCK);
+        if (!this.handleA || !this.handleB) {
+          throw new Error('Failed to allocate WASM engine handles A/B.');
+        }
+        if (!ex.frost_wasm_prepare(this.handleA, FROST_FS, FROST_BLOCK) ||
+            !ex.frost_wasm_prepare(this.handleB, FROST_FS, FROST_BLOCK)) {
+          throw new Error('Failed to prepare WASM engines at 44,100 Hz / 64 samples.');
+        }
+
         this.bindViews('A', this.handleA);
         this.bindViews('B', this.handleB);
         this.ready = true;
 
         this.port.postMessage({
           type: 'ready',
-          apiVersion: ex.frost_wasm_api_version(),
-          nativeSampleRate: ex.frost_wasm_get_native_sample_rate(),
-          nativeBlockSize: ex.frost_wasm_get_native_block_size(),
+          apiVersion,
+          dspVersion,
+          effectCount,
+          slotCount,
+          nativeSampleRate: nativeSr,
+          nativeBlockSize: nativeBlock,
           hostSampleRate: this.hostRate,
           resampled: this.needsResample,
           engineStateBytes: ex.frost_wasm_get_engine_state_bytes(),
@@ -262,6 +331,230 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     return Math.round((FROST_BLOCK + SINC_HALF * 2) * (this.hostRate / FROST_FS));
   }
 
+  /**
+   * Read the true, verified DSP state directly from WASM introspection exports.
+   * Called only on control/transaction boundaries, never inside the sample loop.
+   */
+  readActualRigState(target) {
+    const ex = this.ex;
+    const key = target === 'B' ? 'B' : 'A';
+    const h = this.getHandle(key);
+    const order = [];
+    for (let pos = 0; pos < FROST_SLOTS; pos++) {
+      order.push(ex.frost_wasm_get_slot_order(h, pos));
+    }
+    const slots = [];
+    for (let i = 0; i < FROST_SLOTS; i++) {
+      const effectId = ex.frost_wasm_get_slot_effect(h, i);
+      const enabled = ex.frost_wasm_get_slot_enabled(h, i) === 1;
+      const bypassPolicy = ex.frost_wasm_get_slot_bypass_policy(h, i);
+      const paramCount = effectId !== FROST_EMPTY ? ex.frost_wasm_get_effect_param_count(effectId) : 0;
+      const params = [];
+      for (let p = 0; p < paramCount; p++) {
+        params.push(ex.frost_wasm_get_control_value(h, i, p));
+      }
+      const irTaps = effectId === FROST_IR_ID ? ex.frost_wasm_get_slot_ir_taps(h, i) : 0;
+      slots.push({ effectId, enabled, bypassPolicy, params, irTaps });
+    }
+    return {
+      engine: key,
+      appliedRevision: ex.frost_wasm_get_applied_revision(h) >>> 0,
+      pendingRevision: ex.frost_wasm_get_pending_revision(h) >>> 0,
+      transitionState: ex.frost_wasm_get_transition_state(h),
+      order,
+      preCount: ex.frost_wasm_get_pre_count(h),
+      slots,
+      loadedIrCount: ex.frost_wasm_get_loaded_ir_count(h),
+      faults: ex.frost_wasm_get_fault_count(h),
+      nonFinite: ex.frost_wasm_get_nonfinite_count(h),
+      lastError: ex.frost_wasm_get_last_error(h),
+    };
+  }
+
+  emitRejection(target, requestId, revision, code, reason) {
+    this.rejectedCount++;
+    this.lastErrorCode = code;
+    this.port.postMessage({
+      type: 'rigRejected',
+      engine: target,
+      requestId,
+      revision,
+      errorCode: code,
+      reason,
+      actualState: this.readActualRigState(target),
+    });
+  }
+
+  handleApplyRig(msg) {
+    const ex = this.ex;
+    const target = msg.engine === 'B' ? 'B' : 'A';
+    const h = this.getHandle(target);
+    const v = this.views[target];
+    const requestId = msg.requestId || 0;
+    const revision = (msg.revision || 0) >>> 0;
+    const s = msg.snapshot;
+    const irPayloads = msg.irPayloads || {};
+
+    if (!s || !Array.isArray(s.slots) || s.slots.length !== FROST_SLOTS) {
+      this.emitRejection(target, requestId, revision, 16, 'Invalid rig snapshot payload.');
+      return;
+    }
+
+    if (!ex.frost_wasm_stage_reset(h)) {
+      this.emitRejection(target, requestId, revision, ex.frost_wasm_get_last_error(h), 'Failed to reset staging buffer.');
+      return;
+    }
+
+    const order = s.order || [0, 1, 2, 3, 4, 5];
+    const preCount = typeof s.preCount === 'number' ? s.preCount : FROST_SLOTS;
+    if (!ex.frost_wasm_stage_order(h, order[0], order[1], order[2], order[3], order[4], order[5], preCount)) {
+      this.emitRejection(
+        target,
+        requestId,
+        revision,
+        ex.frost_wasm_get_last_error(h),
+        'Invalid routing order permutation or preCount.'
+      );
+      return;
+    }
+
+    for (let i = 0; i < FROST_SLOTS; i++) {
+      const sl = s.slots[i];
+      const effId = sl.effectId;
+      const enabled = effId === FROST_EMPTY ? 0 : sl.enabled ? 1 : 0;
+      const policy = typeof sl.bypassPolicy === 'number' ? sl.bypassPolicy : 0;
+      if (!ex.frost_wasm_stage_slot(h, i, effId, enabled, policy)) {
+        this.emitRejection(
+          target,
+          requestId,
+          revision,
+          ex.frost_wasm_get_last_error(h),
+          `Slot ${i} rejected effectId=${effId}.`
+        );
+        return;
+      }
+
+      if (effId !== FROST_EMPTY && Array.isArray(sl.params)) {
+        for (let p = 0; p < sl.params.length; p++) {
+          if (!ex.frost_wasm_stage_control(h, i, p, sl.params[p])) {
+            this.emitRejection(
+              target,
+              requestId,
+              revision,
+              ex.frost_wasm_get_last_error(h),
+              `Slot ${i} param ${p} value ${sl.params[p]} rejected by Frost DSP.`
+            );
+            return;
+          }
+        }
+      }
+
+      if (effId === FROST_IR_ID) {
+        const irp = irPayloads[i];
+        if (!irp) {
+          this.emitRejection(
+            target,
+            requestId,
+            revision,
+            11,
+            `Slot ${i} requires an IR payload (missing custom IR is never silently replaced).`
+          );
+          return;
+        }
+        let irOk = 0;
+        if (irp.mode === 'identity') {
+          irOk = ex.frost_wasm_stage_diagnostic_ir(h, i, 1);
+        } else if (irp.mode === 'diagnostic') {
+          irOk = ex.frost_wasm_stage_diagnostic_ir(h, i, 512);
+        } else if (irp.mode === 'custom' && irp.taps && irp.taps.length > 0 && irp.taps.length <= 512) {
+          v.irScratch.set(irp.taps, 0);
+          irOk = ex.frost_wasm_stage_ir(h, i, irp.taps.length);
+        }
+        if (!irOk) {
+          this.emitRejection(
+            target,
+            requestId,
+            revision,
+            ex.frost_wasm_get_last_error(h),
+            `Slot ${i} IR payload rejected (L1 norm, tap count, or non-finite values).`
+          );
+          return;
+        }
+      }
+    }
+
+    const commitOk = ex.frost_wasm_commit_staged(h, revision, msg.cold ? 1 : 0);
+    if (!commitOk) {
+      this.emitRejection(
+        target,
+        requestId,
+        revision,
+        ex.frost_wasm_get_last_error(h),
+        'Frost DSP rejected atomic FrostPreset commit (workspace limit or validation failure).'
+      );
+      return;
+    }
+
+    // Apply global controls alongside the committed preset
+    if (typeof s.inputGainDb === 'number') ex.frost_wasm_set_input_gain_db(h, s.inputGainDb);
+    if (typeof s.outputGainDb === 'number') ex.frost_wasm_set_output_gain_db(h, s.outputGainDb);
+    if (typeof s.bpm === 'number') ex.frost_wasm_set_bpm(h, s.bpm);
+    if (typeof s.globalBypass === 'boolean') ex.frost_wasm_set_bypass(h, s.globalBypass ? 1 : 0);
+    if (typeof s.stereoOutput === 'boolean') ex.frost_wasm_set_stereo_output(h, s.stereoOutput ? 1 : 0);
+    if (typeof s.irBypass === 'boolean') ex.frost_wasm_set_ir_bypass(h, s.irBypass ? 1 : 0);
+    if (s.globalEq) ex.frost_wasm_set_global_eq(h, s.globalEq.bass, s.globalEq.mid, s.globalEq.treble);
+
+    const appliedRev = ex.frost_wasm_get_applied_revision(h) >>> 0;
+    const transState = ex.frost_wasm_get_transition_state(h);
+
+    if (appliedRev === revision && transState === 0) {
+      this.pendingTx[target] = null;
+      this.port.postMessage({
+        type: 'rigApplied',
+        engine: target,
+        requestId,
+        revision,
+        actualState: this.readActualRigState(target),
+      });
+    } else {
+      this.pendingTx[target] = { requestId, revision };
+      this.port.postMessage({
+        type: 'rigPending',
+        engine: target,
+        requestId,
+        revision,
+        transitionState: transState,
+      });
+    }
+  }
+
+  checkPendingConfirmations(key) {
+    const ex = this.ex;
+    const h = this.getHandle(key);
+    const tx = this.pendingTx[key];
+    if (tx) {
+      const appliedRev = ex.frost_wasm_get_applied_revision(h) >>> 0;
+      const transState = ex.frost_wasm_get_transition_state(h);
+      if (appliedRev >= tx.revision && transState === 0) {
+        this.pendingTx[key] = null;
+        this.port.postMessage({
+          type: 'rigApplied',
+          engine: key,
+          requestId: tx.requestId,
+          revision: tx.revision,
+          actualState: this.readActualRigState(key),
+        });
+      }
+    } else if (this.pendingIndividualSync[key] && ex.frost_wasm_get_transition_state(h) === 0) {
+      this.pendingIndividualSync[key] = false;
+      this.port.postMessage({
+        type: 'stateSync',
+        engine: key,
+        actualState: this.readActualRigState(key),
+      });
+    }
+  }
+
   handleMessage(msg) {
     if (!msg || !msg.type) return;
     if (msg.type === 'init') {
@@ -269,7 +562,6 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       return;
     }
 
-    // Source / UI controls allowed before ready
     switch (msg.type) {
       case 'setSourceMode':
         this.sourceMode = msg.mode;
@@ -285,7 +577,7 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
         if (msg.triggerImpulse) this.genImpulsePos = 0;
         return;
       case 'setCompareMode':
-        this.compareMode = msg.mode; // 'A' | 'B' | 'DRY'
+        this.compareMode = msg.mode;
         return;
       case 'setLevelMatch':
         this.levelMatchGain = Math.max(0.1, Math.min(4.0, msg.gain || 1.0));
@@ -322,72 +614,77 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
 
     if (!this.ready || !this.ex) return;
     const ex = this.ex;
-    const target = msg.engine || 'A';
+    const target = msg.engine === 'B' ? 'B' : 'A';
     const h = this.getHandle(target);
-    const v = this.views[target === 'B' ? 'B' : 'A'];
+    const v = this.views[target];
+
+    const reportOpFailure = (op) => {
+      const code = ex.frost_wasm_get_last_error(h);
+      this.rejectedCount++;
+      this.lastErrorCode = code;
+      this.port.postMessage({
+        type: 'engineError',
+        engine: target,
+        op,
+        code,
+        requestId: msg.requestId || 0,
+        actualState: this.readActualRigState(target),
+      });
+    };
 
     switch (msg.type) {
-      case 'applyChainSnapshot': {
-        const s = msg.snapshot;
-        if (!s) return;
-        const types = s.slots.map((sl) => sl.effectId);
-        const order = s.order || [0, 1, 2, 3, 4, 5];
-        if (msg.cold) {
-          ex.frost_wasm_configure_cold(h, types[0], types[1], types[2], types[3], types[4], types[5]);
-        }
-        ex.frost_wasm_set_route(
-          h,
-          types[0], types[1], types[2], types[3], types[4], types[5],
-          order[0], order[1], order[2], order[3], order[4], order[5],
-          6
-        );
-        for (let i = 0; i < 6; i++) {
-          const sl = s.slots[i];
-          ex.frost_wasm_set_slot_enabled(h, i, sl.enabled ? 1 : 0);
-          if (sl.params) {
-            for (let p = 0; p < sl.params.length; p++) {
-              ex.frost_wasm_set_control_value(h, i, p, sl.params[p]);
-            }
-          }
-        }
-        if (typeof s.inputGainDb === 'number') ex.frost_wasm_set_input_gain_db(h, s.inputGainDb);
-        if (typeof s.outputGainDb === 'number') ex.frost_wasm_set_output_gain_db(h, s.outputGainDb);
-        if (typeof s.bpm === 'number') ex.frost_wasm_set_bpm(h, s.bpm);
-        if (typeof s.globalBypass === 'boolean') ex.frost_wasm_set_bypass(h, s.globalBypass ? 1 : 0);
-        if (typeof s.stereoOutput === 'boolean') ex.frost_wasm_set_stereo_output(h, s.stereoOutput ? 1 : 0);
-        if (typeof s.irBypass === 'boolean') ex.frost_wasm_set_ir_bypass(h, s.irBypass ? 1 : 0);
-        if (s.globalEq) ex.frost_wasm_set_global_eq(h, s.globalEq.bass, s.globalEq.mid, s.globalEq.treble);
-        // Load diagnostic IR by default for any IR slot that doesn't have custom taps sent separately
-        for (let i = 0; i < 6; i++) {
-          if (s.slots[i].effectId === 3 && !s.slots[i].hasCustomIr) {
-            ex.frost_wasm_load_diagnostic_ir(h, i, 512);
-          }
-        }
+      case 'applyRig':
+        this.handleApplyRig(msg);
         break;
-      }
+      case 'queryState':
+        this.port.postMessage({
+          type: 'stateSync',
+          engine: target,
+          actualState: this.readActualRigState(target),
+        });
+        break;
       case 'setSlotEffect': {
         const ok = ex.frost_wasm_set_slot_effect(h, msg.slot, msg.effectId);
-        if (ok && msg.effectId === 3) {
-          ex.frost_wasm_load_diagnostic_ir(h, msg.slot, 512);
-        }
         if (!ok) {
-          this.port.postMessage({
-            type: 'engineError',
-            engine: target,
-            code: ex.frost_wasm_get_last_error(h),
-          });
+          reportOpFailure('setSlotEffect');
+          break;
+        }
+        if (msg.effectId === FROST_IR_ID) {
+          const irOk = ex.frost_wasm_load_diagnostic_ir(h, msg.slot, 512);
+          if (!irOk) reportOpFailure('loadDiagnosticIr');
+        }
+        if (ex.frost_wasm_get_transition_state(h) === 0) {
+          this.port.postMessage({ type: 'stateSync', engine: target, actualState: this.readActualRigState(target) });
+        } else {
+          this.pendingIndividualSync[target] = true;
         }
         break;
       }
-      case 'setSlotEnabled':
-        ex.frost_wasm_set_slot_enabled(h, msg.slot, msg.enabled ? 1 : 0);
+      case 'setSlotEnabled': {
+        const ok = ex.frost_wasm_set_slot_enabled(h, msg.slot, msg.enabled ? 1 : 0);
+        if (!ok) reportOpFailure('setSlotEnabled');
+        else if (ex.frost_wasm_get_transition_state(h) === 0) {
+          this.port.postMessage({ type: 'stateSync', engine: target, actualState: this.readActualRigState(target) });
+        } else {
+          this.pendingIndividualSync[target] = true;
+        }
         break;
-      case 'moveSlot':
-        ex.frost_wasm_move_slot(h, msg.fromPos, msg.toPos);
+      }
+      case 'moveSlot': {
+        const ok = ex.frost_wasm_move_slot(h, msg.fromPos, msg.toPos);
+        if (!ok) reportOpFailure('moveSlot');
+        else if (ex.frost_wasm_get_transition_state(h) === 0) {
+          this.port.postMessage({ type: 'stateSync', engine: target, actualState: this.readActualRigState(target) });
+        } else {
+          this.pendingIndividualSync[target] = true;
+        }
         break;
-      case 'setControl':
-        ex.frost_wasm_set_control_value(h, msg.slot, msg.param, msg.value);
+      }
+      case 'setControl': {
+        const ok = ex.frost_wasm_set_control_value(h, msg.slot, msg.param, msg.value);
+        if (!ok) reportOpFailure('setControl');
         break;
+      }
       case 'setGlobal':
         if (typeof msg.inputGainDb === 'number') ex.frost_wasm_set_input_gain_db(h, msg.inputGainDb);
         if (typeof msg.outputGainDb === 'number') ex.frost_wasm_set_output_gain_db(h, msg.outputGainDb);
@@ -400,16 +697,66 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
         break;
       case 'loadIr': {
         const taps = msg.taps;
-        if (taps && taps.length > 0 && taps.length <= 512) {
-          v.irScratch.set(taps, 0);
-          const ok = ex.frost_wasm_load_ir(h, msg.slot, taps.length);
-          this.port.postMessage({ type: 'irLoaded', engine: target, slot: msg.slot, ok: !!ok, taps: taps.length });
+        if (!taps || taps.length === 0 || taps.length > 512) {
+          this.rejectedCount++;
+          this.lastErrorCode = 11;
+          this.port.postMessage({
+            type: 'irLoaded',
+            engine: target,
+            slot: msg.slot,
+            ok: false,
+            errorCode: 11,
+            taps: 0,
+          });
+          break;
+        }
+        v.irScratch.set(taps, 0);
+        const ok = ex.frost_wasm_load_ir(h, msg.slot, taps.length);
+        const code = ex.frost_wasm_get_last_error(h);
+        if (!ok) {
+          this.rejectedCount++;
+          this.lastErrorCode = code;
+        }
+        this.port.postMessage({
+          type: 'irLoaded',
+          engine: target,
+          slot: msg.slot,
+          ok: !!ok,
+          errorCode: code,
+          taps: taps.length,
+        });
+        if (ok) {
+          if (ex.frost_wasm_get_transition_state(h) === 0) {
+            this.port.postMessage({ type: 'stateSync', engine: target, actualState: this.readActualRigState(target) });
+          } else {
+            this.pendingIndividualSync[target] = true;
+          }
         }
         break;
       }
       case 'loadDiagnosticIr': {
-        const ok = ex.frost_wasm_load_diagnostic_ir(h, msg.slot, msg.taps || 512);
-        this.port.postMessage({ type: 'irLoaded', engine: target, slot: msg.slot, ok: !!ok, taps: msg.taps || 512 });
+        const taps = msg.taps || 512;
+        const ok = ex.frost_wasm_load_diagnostic_ir(h, msg.slot, taps);
+        const code = ex.frost_wasm_get_last_error(h);
+        if (!ok) {
+          this.rejectedCount++;
+          this.lastErrorCode = code;
+        }
+        this.port.postMessage({
+          type: 'irLoaded',
+          engine: target,
+          slot: msg.slot,
+          ok: !!ok,
+          errorCode: code,
+          taps,
+        });
+        if (ok) {
+          if (ex.frost_wasm_get_transition_state(h) === 0) {
+            this.port.postMessage({ type: 'stateSync', engine: target, actualState: this.readActualRigState(target) });
+          } else {
+            this.pendingIndividualSync[target] = true;
+          }
+        }
         break;
       }
       case 'loadFcm': {
@@ -417,7 +764,18 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
         if (bytes && bytes.length === 400) {
           v.fcmScratch.set(bytes, 0);
           const ok = ex.frost_wasm_load_fcm(h, msg.modelIndex || 0);
-          this.port.postMessage({ type: 'fcmLoaded', engine: target, modelIndex: msg.modelIndex || 0, ok: !!ok });
+          const code = ex.frost_wasm_get_last_error(h);
+          if (!ok) {
+            this.rejectedCount++;
+            this.lastErrorCode = code;
+          }
+          this.port.postMessage({
+            type: 'fcmLoaded',
+            engine: target,
+            modelIndex: msg.modelIndex || 0,
+            ok: !!ok,
+            errorCode: code,
+          });
         }
         break;
       }
@@ -447,8 +805,7 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
         return Math.sin(this.genPhase) * amp;
       }
       case 'multitone': {
-        // Guitar A-major triad + harmonics rooted at genFreqCur (default 110 Hz or scaled)
-        const base = this.genFreqCur * 0.25; // e.g., 440 -> 110 Hz A2 fundamental
+        const base = this.genFreqCur * 0.25;
         this.genPhase += (2 * Math.PI * base) / sr;
         if (this.genPhase > 2048 * Math.PI) this.genPhase -= 2048 * Math.PI;
         const p = this.genPhase;
@@ -461,13 +818,13 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
         return s * amp;
       }
       case 'impulse': {
-        const period = Math.round(sr); // 1 Hz periodic impulse
+        const period = Math.round(sr);
         const val = this.genImpulsePos === 0 ? amp * 2.0 : 0;
         this.genImpulsePos = (this.genImpulsePos + 1) % period;
         return val;
       }
       case 'sweep': {
-        const durSamples = sr * 4; // 4-second log sweep 40 Hz -> 16 kHz
+        const durSamples = sr * 4;
         const tNorm = this.genSweepPos / durSamples;
         const f = 40 * Math.pow(400, tNorm);
         this.genPhase += (2 * Math.PI * f) / sr;
@@ -515,8 +872,11 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     const targetB = this.compareMode === 'B' ? 1.0 : 0.0;
     const targetDry = this.compareMode === 'DRY' ? 1.0 : 0.0;
 
-    const needA = targetA > 0 || this.mixA > 1e-4;
-    const needB = targetB > 0 || this.mixB > 1e-4;
+    // Step inactive engine briefly if it has a pending route/preset transition so it commits deterministically
+    const transA = ex.frost_wasm_get_transition_state(this.handleA) !== 0 || this.pendingTx.A !== null || this.pendingIndividualSync.A;
+    const transB = ex.frost_wasm_get_transition_state(this.handleB) !== 0 || this.pendingTx.B !== null || this.pendingIndividualSync.B;
+    const needA = targetA > 0 || this.mixA > 1e-4 || transA;
+    const needB = targetB > 0 || this.mixB > 1e-4 || transB;
 
     const isStereoIn = this.sourceMode === 'player' || (this.sourceMode === 'live' && this.liveChannelMode === 'stereo') ? 1 : 0;
 
@@ -524,11 +884,13 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       vA.inL.set(this.stageInL);
       vA.inR.set(this.stageInR);
       ex.frost_wasm_process(this.handleA, FROST_BLOCK, isStereoIn);
+      this.checkPendingConfirmations('A');
     }
     if (needB) {
       vB.inL.set(this.stageInL);
       vB.inR.set(this.stageInR);
       ex.frost_wasm_process(this.handleB, FROST_BLOCK, isStereoIn);
+      this.checkPendingConfirmations('B');
     }
     this.dspBlocksProcessed++;
 
@@ -549,7 +911,6 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       const dL = this.stageDryL[i];
       const dR = this.stageDryR[i];
 
-      // Track dry vs wet RMS for level matching tool
       const wetSampleL = this.compareMode === 'B' ? bL : aL;
       this.drySqSum += dL * dL;
       this.wetSqSum += wetSampleL * wetSampleL;
@@ -593,7 +954,6 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
     const inCh0 = hasInL ? inp[0] : null;
     const inCh1 = hasInR ? inp[1] : null;
 
-    // 1. Gather input samples at hostRate and push into adapter
     for (let i = 0; i < n; i++) {
       let sL = 0;
       let sR = 0;
@@ -614,7 +974,6 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
           sR = sL;
         }
       } else {
-        // 'player' — stereo AudioBufferSourceNode routed into Worklet input 0
         sL = inCh0 ? inCh0[i] : 0;
         sR = inCh1 ? inCh1[i] : sL;
       }
@@ -629,7 +988,7 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
 
       if (this.needsResample) {
         this.inResampler.push(sL, sR);
-        while (this.inResampler.canRead(this.inRatio)) {
+        while (this.inResampler.canRead()) {
           this.inResampler.readSample(this.inRatio, this.tmpPair);
           this.stageInL[this.stageCount] = this.tmpPair[0];
           this.stageInR[this.stageCount] = this.tmpPair[1];
@@ -652,14 +1011,13 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       }
     }
 
-    // 2. Read output samples at hostRate + apply external monitoring safety stage
     const targetMaster = this.masterMuted ? 0.0 : this.masterGain;
 
     for (let i = 0; i < n; i++) {
       let yL = 0;
       let yR = 0;
       if (this.needsResample) {
-        if (this.outResampler.canRead(this.outRatio)) {
+        if (this.outResampler.canRead()) {
           this.outResampler.readSample(this.outRatio, this.tmpPair);
           yL = this.tmpPair[0];
           yR = this.tmpPair[1];
@@ -677,7 +1035,6 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       yL *= this.masterGainCur;
       yR *= this.masterGainCur;
 
-      // Optional monitoring safety limiter (clearly external to Frost DSP)
       if (this.safetyLimiterEnabled) {
         const aL = Math.abs(yL);
         if (aL > 0.92) {
@@ -723,7 +1080,6 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
       this.timeCount++;
     }
 
-    // 3. Emit throttled telemetry (~25 Hz)
     this.telemetryCounter++;
     if (this.telemetryCounter >= this.telemetryInterval) {
       const hActive = this.compareMode === 'B' ? this.handleB : this.handleA;
@@ -764,6 +1120,14 @@ class FrostWorkletProcessor extends AudioWorkletProcessor {
         nativeBlockSize: FROST_BLOCK,
         resampled: this.needsResample,
         latencySamples: this.getAdapterLatencySamples(),
+        transitionState: ex.frost_wasm_get_transition_state(hActive),
+        appliedRevisionA: ex.frost_wasm_get_applied_revision(this.handleA) >>> 0,
+        pendingRevisionA: ex.frost_wasm_get_pending_revision(this.handleA) >>> 0,
+        appliedRevisionB: ex.frost_wasm_get_applied_revision(this.handleB) >>> 0,
+        pendingRevisionB: ex.frost_wasm_get_pending_revision(this.handleB) >>> 0,
+        rejectedCount: this.rejectedCount,
+        lastErrorCode: this.lastErrorCode,
+        loadedIrCount: ex.frost_wasm_get_loaded_ir_count(hActive),
       });
 
       this.inPeak = 0;

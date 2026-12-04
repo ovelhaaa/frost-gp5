@@ -59,10 +59,8 @@ gcc -std=c99 -O2 -ffp-contract=off -DFROST_MOD_WORKSPACES=3u -DFROST_IR_FFT_PART
 "${ROOT_DIR}/build/export_lab_catalog" "${ROOT_DIR}/web-lab/public/catalog.json"
 cp "${ROOT_DIR}/presets/factory.json" "${ROOT_DIR}/web-lab/public/presets/factory.json"
 
-echo "[2/4] Ensuring WASM binary is built..."
-if [ ! -f "${ROOT_DIR}/web-lab/public/wasm/frost_dsp.wasm" ]; then
-  bash "${ROOT_DIR}/wasm/scripts/build_wasm.sh"
-fi
+echo "[2/4] Building & syncing WASM binary + embedded metadata..."
+bash "${ROOT_DIR}/wasm/scripts/build_wasm.sh"
 
 echo "[3/4] Compiling & running Native C99 parity reference..."
 gcc -std=c99 -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function \

@@ -10,7 +10,7 @@ import { FROST_EMPTY, FROST_FCM_ID, FROST_IR_ID } from '../types/frost';
 import { RotaryKnob } from './RotaryKnob';
 import { EffectVisualizer } from './EffectVisualizer';
 import { WORKSPACE_LABELS } from '../engine/chainUtils';
-import { Cpu, FileAudio, Power, RotateCcw, Sliders, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Cpu, FileAudio, Power, RotateCcw, Sliders, Trash2, Upload } from 'lucide-react';
 
 interface EffectEditorPanelProps {
   catalog: FrostCatalog;
@@ -61,6 +61,13 @@ export const EffectEditorPanel: React.FC<EffectEditorPanelProps> = ({
   const meta = slot && slot.effectId !== FROST_EMPTY ? catalog.effects[slot.effectId] : null;
   const orderIndex = rig.order.indexOf(selectedSlot);
   const activeCustomIr = slot?.irAssetId ? customIrs.find((ir) => ir.id === slot.irAssetId) : undefined;
+  const isMissingCustomIr = Boolean(
+    meta?.id === FROST_IR_ID &&
+    slot?.irAssetId &&
+    slot.irAssetId !== 'diagnostic' &&
+    slot.irAssetId !== 'identity' &&
+    !activeCustomIr
+  );
 
   const handleIrFile = async (file: File | undefined) => {
     if (!file) return;
@@ -338,6 +345,27 @@ export const EffectEditorPanel: React.FC<EffectEditorPanelProps> = ({
                 </div>
               </div>
 
+              {isMissingCustomIr && (
+                <div className="p-2.5 text-xs font-mono bg-[#3B1814] border border-[#D93829] text-[#FFB8B0] rounded-[2px] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-[#FF6B5B] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold uppercase">Missing Custom IR Asset</div>
+                      <div className="text-[11px] mt-0.5">
+                        Referenced IR <code>{slot.irAssetId}</code> is not in local IndexedDB storage. Frost DSP Lab will not silently substitute another cabinet IR. Select a built-in FIR or import the WAV file.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectIr(selectedSlot, 'diagnostic')}
+                    className="px-2 py-1 text-[10px] uppercase bg-[#252525] hover:bg-[#333333] text-[#F0EEE8] border border-[#E88432] rounded-[2px]"
+                  >
+                    Use Diagnostic FIR
+                  </button>
+                </div>
+              )}
+
               {uploadError && (
                 <div className="p-2 text-xs font-mono bg-[#D93829]/10 border border-[#D93829] text-[#9B2318] rounded-[2px]">
                   {uploadError}
@@ -347,8 +375,8 @@ export const EffectEditorPanel: React.FC<EffectEditorPanelProps> = ({
               {/* Built-in & Custom IR selector */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
                 {[
-                  { id: 'diagnostic', name: 'Frost Diagnostic FIR (512 taps)', builtin: true },
-                  { id: 'identity', name: 'Unity Dirac Impulse (1 tap)', builtin: true },
+                  { id: 'diagnostic', name: 'Frost Diagnostic FIR (512t synthetic, not a cab capture)', builtin: true },
+                  { id: 'identity', name: 'Unity Dirac Impulse (1 tap, flat pass-through)', builtin: true },
                   ...customIrs.map((ir) => ({ id: ir.id, name: ir.name, builtin: false })),
                 ].map((item) => {
                   const selected = (slot.irAssetId || 'diagnostic') === item.id;

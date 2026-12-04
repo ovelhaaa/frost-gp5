@@ -1,4 +1,6 @@
 {
+  "catalogSchemaVersion": 2,
+  "wasmApiVersion": 2,
   "firmwareVersion": "0.1.1",
   "nativeSampleRate": 44100,
   "nativeBlockSize": 64,

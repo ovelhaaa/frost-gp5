@@ -3,6 +3,7 @@
  */
 import type { EngineRigState, FrostCatalog, FrostParamMeta, WorkspaceClass } from '../types/frost';
 import { FROST_EMPTY, FROST_PINGPONG_ID, FROST_RV6_ID } from '../types/frost';
+import { formatControlValue } from '../presets/schema';
 
 export interface WorkspaceUsage {
   ir: number;
@@ -106,22 +107,7 @@ export function checkSlotAdmission(
 }
 
 export function formatParamValue(meta: FrostParamMeta, intValue: number): string {
-  if (meta.labels && meta.labels.length > 0) {
-    const idx = intValue - meta.min;
-    if (idx >= 0 && idx < meta.labels.length) return meta.labels[idx];
-  }
-  const scaled = meta.scale > 1 ? intValue / meta.scale : intValue;
-  const decimals = meta.scale >= 1000 ? (meta.step % 100 === 0 ? 1 : 2) : meta.scale >= 10 ? 1 : 0;
-  const numStr = decimals > 0 ? scaled.toFixed(decimals) : String(Math.round(scaled));
-  if (!meta.unit) return numStr;
-  const u = meta.unit.toLowerCase();
-  if (u === 'x') return `${numStr}x`;
-  if (u === 'hz') return scaled >= 1000 ? `${(scaled / 1000).toFixed(2)} kHz` : `${numStr} Hz`;
-  if (u === 'ms') return `${numStr} ms`;
-  if (u === 'db') return `${scaled > 0 ? '+' : ''}${numStr} dB`;
-  if (u === 'st') return `${scaled > 0 ? '+' : ''}${numStr} st`;
-  if (u === '%') return `${numStr}%`;
-  return `${numStr} ${meta.unit}`;
+  return formatControlValue(meta, intValue);
 }
 
 export function linearToDb(v: number): number {

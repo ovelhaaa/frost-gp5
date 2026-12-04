@@ -1,12 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { EngineReadyInfo } from '../audio/audioEngine';
-import type { TelemetryData } from '../types/frost';
+import type {
+  CompareMode,
+  EngineSyncState,
+  FrostCatalog,
+  TelemetryData,
+  WasmCompatibilityReport,
+} from '../types/frost';
+import { FROST_ERROR_NAMES } from '../types/frost';
 import { formatDb, freqToNoteInfo, linearToDb } from '../engine/chainUtils';
-import { Activity, ChevronDown, ChevronUp, Radio } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Cpu, Radio, RefreshCw } from 'lucide-react';
 
 interface SpectrumMeterPanelProps {
   telemetry: TelemetryData | null;
   readyInfo: EngineReadyInfo | null;
+  catalog: FrostCatalog;
+  wasmReport: WasmCompatibilityReport | null;
+  activeEngineKey: 'A' | 'B';
+  compareMode: CompareMode;
+  syncState: EngineSyncState;
+  onVerifySync: () => void;
   getSpectrumData: (dest: Float32Array) => boolean;
   onClearClips: () => void;
   tunerEnabled: boolean;
@@ -81,6 +94,12 @@ const MeterBar: React.FC<{
 export const SpectrumMeterPanel: React.FC<SpectrumMeterPanelProps> = ({
   telemetry,
   readyInfo,
+  catalog,
+  wasmReport,
+  activeEngineKey,
+  compareMode,
+  syncState,
+  onVerifySync,
   getSpectrumData,
   onClearClips,
   tunerEnabled,
@@ -90,6 +109,7 @@ export const SpectrumMeterPanel: React.FC<SpectrumMeterPanelProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [telemetryOpen, setTelemetryOpen] = useState(true);
+  const [diagOpen, setDiagOpen] = useState(false);
 
   useEffect(() => {
     const bins = new Float32Array(1024);
@@ -357,6 +377,131 @@ export const SpectrumMeterPanel: React.FC<SpectrumMeterPanelProps> = ({
                 {telemetry?.nonFinite ?? 0}
               </span>
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible DSP Sync & Diagnostics (M1 Section 13) */}
+      <div className="p-3 border-t border-[#3A3A3A]">
+        <button
+          type="button"
+          onClick={() => setDiagOpen((v) => !v)}
+          aria-expanded={diagOpen}
+          className="w-full flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#F0EEE8]"
+        >
+          <span className="flex items-center gap-1.5">
+            <Cpu className="w-3.5 h-3.5 text-[#E88432]" />
+            DSP Sync &amp; Diagnostics
+          </span>
+          {diagOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
+
+        {diagOpen && (
+          <div data-testid="dsp-diagnostics-panel" className="mt-2.5 space-y-1.5 text-[10px] font-mono tabular-nums">
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">DSP / API Ver</span>
+              <span>
+                v{wasmReport?.dspVersion || catalog.firmwareVersion} · API v{wasmReport?.apiVersion || catalog.wasmApiVersion || 2}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Catalog Rev</span>
+              <span>
+                schema v{catalog.catalogSchemaVersion || 2} · {catalog.effectCount} fx
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">WASM Binary</span>
+              <span className={wasmReport?.compatible ? 'text-[#38A169]' : 'text-[#E88432]'}>
+                {wasmReport
+                  ? `${wasmReport.compatible ? 'OK' : 'ERR'} · ${wasmReport.source === 'external-fetch' ? 'ext' : 'emb'}`
+                  : 'loading...'}
+              </span>
+            </div>
+            {wasmReport && (
+              <div className="flex justify-between" title={wasmReport.sha256}>
+                <span className="text-[#A39F96]">WASM SHA-256</span>
+                <span>{wasmReport.sha256.slice(0, 12)}…</span>
+              </div>
+            )}
+
+            <div className="border-t border-[#3A3A3A] my-1" />
+
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Monitor / Edit</span>
+              <span>
+                {compareMode} / Engine {activeEngineKey}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Sync Status</span>
+              <span
+                className={
+                  syncState.status === 'confirmed'
+                    ? 'text-[#38A169]'
+                    : syncState.status === 'rejected'
+                      ? 'text-[#D93829]'
+                      : 'text-[#E88432]'
+                }
+              >
+                {syncState.status.toUpperCase()}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Tx Revision</span>
+              <span>
+                req #{syncState.requestedRevision} / ack #{syncState.confirmedRevision}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Transition</span>
+              <span>
+                {(() => {
+                  const st = syncState.actualState?.transitionState ?? telemetry?.transitionState ?? 0;
+                  return st === 0 ? 'IDLE' : st === 1 ? 'FADE_OUT' : st === 2 ? 'FADE_IN' : `STATE_${st}`;
+                })()}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Loaded IRs</span>
+              <span>{syncState.actualState?.loadedIrCount ?? telemetry?.loadedIrCount ?? 0}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Rejected Ops</span>
+              <span className={syncState.rejectedCount > 0 ? 'text-[#D93829]' : 'text-[#38A169]'}>
+                {syncState.rejectedCount}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">Last Error</span>
+              <span className={syncState.lastErrorCode > 0 ? 'text-[#D93829]' : 'text-[#A39F96]'}>
+                {syncState.lastErrorCode} ({FROST_ERROR_NAMES[syncState.lastErrorCode] || 'ERR'})
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#A39F96]">UI vs DSP Drift</span>
+              <span className={syncState.driftFields.length > 0 ? 'text-[#D93829]' : 'text-[#38A169]'}>
+                {syncState.driftFields.length === 0 ? '0 diffs' : `${syncState.driftFields.length} diffs`}
+              </span>
+            </div>
+            {syncState.driftFields.length > 0 && (
+              <div className="p-1.5 bg-[#3B1814] border border-[#D93829] rounded-[2px] text-[#FFB8B0] break-words">
+                {syncState.driftFields.slice(0, 4).join(' · ')}
+              </div>
+            )}
+            {syncState.lastErrorMessage && (
+              <div className="p-1.5 bg-[#3B1814] border border-[#D93829] rounded-[2px] text-[#FFB8B0] break-words">
+                {syncState.lastErrorMessage}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={!engineRunning}
+              onClick={onVerifySync}
+              className="w-full mt-1 py-1 text-[10px] uppercase bg-[#333333] hover:bg-[#3F3F3F] disabled:opacity-40 border border-[#4A4A4A] rounded-[2px] flex items-center justify-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" /> Verify DSP State
+            </button>
           </div>
         )}
       </div>

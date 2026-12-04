@@ -6,21 +6,26 @@ import type {
   CustomFcmAsset,
   CustomIrAsset,
   EngineRigState,
+  EngineSyncState,
   FrostCatalog,
   GeneratorConfig,
   LiveInputConfig,
   PresetRecord,
   SourceMode,
   TelemetryData,
+  WasmCompatibilityReport,
 } from './types/frost';
-import { FROST_EMPTY, FROST_IR_ID } from './types/frost';
+import { FROST_EMPTY, FROST_ERROR_NAMES, FROST_IR_ID } from './types/frost';
 import { FrostAudioEngine, type EngineReadyInfo, type PlayerState } from './audio/audioEngine';
 import {
   createEmptyRig,
   defaultParamsForEffect,
   frostDb,
   loadFactoryPresets,
+  migrateSessionState,
+  SESSION_SCHEMA_VERSION,
 } from './presets/db';
+import { WEB_LAB_PRESET_FORMAT_VERSION } from './presets/schema';
 import { convertAudioFileToFrostIr, parseFcmFile } from './audio/irConverter';
 import { renderOfflineThroughFrostWasm } from './engine/wasmOffline';
 import { triggerDownload, type WavBitDepth } from './audio/wavEncoder';
@@ -64,19 +69,24 @@ export const App: React.FC = () => {
   const [rigA, setRigA] = useState<EngineRigState>(() => createEmptyRig());
   const [rigB, setRigB] = useState<EngineRigState>(() => createEmptyRig());
   const [compareMode, setCompareMode] = useState<CompareMode>('A');
+  const [dryEditTarget, setDryEditTarget] = useState<'A' | 'B'>('A');
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [clipboardSlot, setClipboardSlot] = useState<ChainSlotState | null>(null);
 
   // Presets & Custom Assets (IndexedDB)
   const [presets, setPresets] = useState<PresetRecord[]>([]);
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [activePresetIdA, setActivePresetIdA] = useState<string | null>(null);
+  const [activePresetIdB, setActivePresetIdB] = useState<string | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [customIrs, setCustomIrs] = useState<CustomIrAsset[]>([]);
   const [customFcms, setCustomFcms] = useState<CustomFcmAsset[]>([]);
 
-  // Engine runtime state
+  // Engine runtime & transactional DSP sync state (M1.5 / M1.10)
   const [audioStatus, setAudioStatus] = useState<'idle' | 'starting' | 'running' | 'suspended' | 'error'>('idle');
   const [readyInfo, setReadyInfo] = useState<EngineReadyInfo | null>(null);
+  const [wasmReport, setWasmReport] = useState<WasmCompatibilityReport | null>(null);
+  const [syncStateA, setSyncStateA] = useState<EngineSyncState>(() => ({ ...engine.syncState.A }));
+  const [syncStateB, setSyncStateB] = useState<EngineSyncState>(() => ({ ...engine.syncState.B }));
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [tunerEnabled, setTunerEnabled] = useState(false);
 
@@ -111,15 +121,21 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
   const tapTimesRef = useRef<number[]>([]);
 
-  const activeEngineKey: 'A' | 'B' = compareMode === 'B' ? 'B' : 'A';
+  const activeEngineKey: 'A' | 'B' =
+    compareMode === 'B' ? 'B' : compareMode === 'A' ? 'A' : dryEditTarget;
   const activeRig = activeEngineKey === 'B' ? rigB : rigA;
   const setActiveRig = activeEngineKey === 'B' ? setRigB : setRigA;
+  const activePresetId = activeEngineKey === 'B' ? activePresetIdB : activePresetIdA;
+  const setActivePresetId = activeEngineKey === 'B' ? setActivePresetIdB : setActivePresetIdA;
+  const activeSyncState = activeEngineKey === 'B' ? syncStateB : syncStateA;
 
   const customIrMap = useMemo(() => {
     const m = new Map<string, CustomIrAsset>();
     customIrs.forEach((ir) => m.set(ir.id, ir));
     return m;
   }, [customIrs]);
+
+  const availableIrIds = useMemo(() => new Set<string>(customIrs.map((ir) => ir.id)), [customIrs]);
 
   const showToast = useCallback((text: string, kind: 'info' | 'error' = 'info') => {
     setToast({ text, kind });
@@ -128,7 +144,7 @@ export const App: React.FC = () => {
     }, 4500);
   }, []);
 
-  // Boot: load catalog.json, factory presets, IndexedDB state, and preload frost_dsp.wasm
+  // Boot: load catalog.json, verify WASM binary, parse official factory presets, migrate IndexedDB session
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -139,10 +155,22 @@ export const App: React.FC = () => {
         if (cancelled) return;
         setCatalog(cat);
 
-        // Preload WASM binary in background so Start Audio is instant
-        engine.preloadWasm().catch(() => {});
+        // Preload & cryptographically verify WASM binary compatibility (M1.10)
+        engine
+          .preloadWasm(cat)
+          .then(({ report }) => {
+            if (!cancelled) setWasmReport(report);
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              showToast(
+                `WASM verification failed: ${err instanceof Error ? err.message : String(err)}`,
+                'error'
+              );
+            }
+          });
 
-        const [factoryList, userList, irList, fcmList, lastSession] = await Promise.all([
+        const [factoryRes, userList, irList, fcmList, lastSession] = await Promise.all([
           loadFactoryPresets(cat),
           frostDb.getPresets().catch(() => []),
           frostDb.getIrs().catch(() => []),
@@ -151,30 +179,56 @@ export const App: React.FC = () => {
         ]);
         if (cancelled) return;
 
+        if (factoryRes.errors.length > 0) {
+          showToast(
+            `Factory preset parse error (${factoryRes.errors.length}): ${factoryRes.errors[0].message}`,
+            'error'
+          );
+        }
+
+        const factoryList = factoryRes.presets;
         const mergedPresets = [...factoryList, ...userList];
         setPresets(mergedPresets);
         setCustomIrs(irList);
         setCustomFcms(fcmList);
 
-        if (lastSession?.rigA) {
-          setRigA(lastSession.rigA);
-          setRigB(lastSession.rigB || cloneRig(lastSession.rigA));
-          setSelectedSlot(lastSession.selectedSlot ?? 0);
-          setActivePresetId(lastSession.activePresetId ?? null);
-          if (lastSession.safety) setSafety(lastSession.safety);
+        const irIds = new Set<string>(irList.map((ir) => ir.id));
+        const migration = migrateSessionState(lastSession, factoryList, cat, irIds);
+
+        if (migration.session) {
+          const s = migration.session;
+          setRigA(s.rigA);
+          setRigB(s.rigB);
+          setSelectedSlot(s.selectedSlot);
+          setActivePresetIdA(s.activePresetIdA);
+          setActivePresetIdB(s.activePresetIdB);
+          if (s.compareMode) setCompareMode(s.compareMode);
+          if (s.dryEditTarget) setDryEditTarget(s.dryEditTarget);
+          if (s.sourceMode) setSourceMode(s.sourceMode);
+          if (s.genConfig) setGenConfig(s.genConfig);
+          if (typeof s.levelMatchGain === 'number') setLevelMatchGain(s.levelMatchGain);
+          setSafety(s.safety);
+
+          if (migration.migrated || migration.recoveredEmptyFactoryBug) {
+            frostDb.saveSession(s).catch(() => {});
+          }
+          if (migration.notice) {
+            showToast(migration.notice);
+          }
         } else if (factoryList.length > 0) {
-          // Load first factory preset into A and a contrasting preset into B
           const first = factoryList[0];
           const second = factoryList[Math.min(2, factoryList.length - 1)] || first;
           setRigA(cloneRig(first.rig));
           setRigB(cloneRig(second.rig));
-          setActivePresetId(first.id);
+          setActivePresetIdA(first.id);
+          setActivePresetIdB(second.id);
+          if (migration.notice) showToast(migration.notice);
         } else {
-          // Fallback: US-DLX + Cabinet IR + Spring Reverb
+          // Fallback only if factory presets could not be loaded
           const r = createEmptyRig();
-          r.slots[0] = { effectId: 45, enabled: true, params: defaultParamsForEffect(cat, 45) };
-          r.slots[1] = { effectId: 3, enabled: true, params: defaultParamsForEffect(cat, 3), irAssetId: 'diagnostic' };
-          r.slots[2] = { effectId: 20, enabled: true, params: defaultParamsForEffect(cat, 20) };
+          r.slots[0] = { effectId: 45, enabled: true, params: defaultParamsForEffect(cat, 45), bypassPolicy: 0 };
+          r.slots[1] = { effectId: 3, enabled: true, params: defaultParamsForEffect(cat, 3), bypassPolicy: 0, irAssetId: 'diagnostic' };
+          r.slots[2] = { effectId: 20, enabled: true, params: defaultParamsForEffect(cat, 20), bypassPolicy: 0 };
           setRigA(r);
           setRigB(cloneRig(r));
         }
@@ -189,7 +243,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [engine]);
+  }, [engine, showToast]);
 
   // Wire engine callbacks
   useEffect(() => {
@@ -199,47 +253,106 @@ export const App: React.FC = () => {
       if (st === 'error' && msg) showToast(`Audio Engine Error: ${msg}`, 'error');
     };
     engine.onPlayerUpdate = (ps) => setPlayerState(ps);
-    engine.onEngineError = (eng, code) => {
-      showToast(`Frost Engine ${eng} rejected operation (code ${code})`, 'error');
+    engine.onSyncChange = (eng, st) => {
+      if (eng === 'B') setSyncStateB(st);
+      else setSyncStateA(st);
+    };
+    engine.onEngineError = (eng, code, op) => {
+      const label = FROST_ERROR_NAMES[code] || `ERR_${code}`;
+      showToast(`Frost Engine ${eng} rejected ${op || 'operation'} (${label})`, 'error');
+    };
+    engine.onIrLoaded = (eng, slot, ok, errCode) => {
+      if (!ok) {
+        const label = FROST_ERROR_NAMES[errCode] || `ERR_${errCode}`;
+        showToast(`Engine ${eng} Slot ${slot + 1} IR load failed (${label})`, 'error');
+      }
     };
   }, [engine, showToast]);
 
-  // Auto-save last session state to IndexedDB (debounced)
+  // Auto-save versioned v2 session state to IndexedDB (debounced)
   useEffect(() => {
     if (!catalog) return;
     const t = window.setTimeout(() => {
       frostDb
         .saveSession({
           id: 'last',
+          schemaVersion: SESSION_SCHEMA_VERSION,
           rigA,
           rigB,
           selectedSlot,
-          activePresetId,
+          activePresetIdA,
+          activePresetIdB,
+          activePresetId: activePresetIdA,
+          compareMode,
+          dryEditTarget,
+          sourceMode,
+          genConfig,
+          levelMatchGain,
           safety,
           updatedAt: Date.now(),
         })
         .catch(() => {});
     }, 800);
     return () => window.clearTimeout(t);
-  }, [catalog, rigA, rigB, selectedSlot, activePresetId, safety]);
+  }, [
+    catalog,
+    rigA,
+    rigB,
+    selectedSlot,
+    activePresetIdA,
+    activePresetIdB,
+    compareMode,
+    dryEditTarget,
+    sourceMode,
+    genConfig,
+    levelMatchGain,
+    safety,
+  ]);
 
-  // Start / Resume Audio Engine (user gesture required)
+  // Start / Resume Audio Engine (user gesture required, concurrency-safe)
   const ensureAudioRunning = useCallback(async () => {
+    if (!catalog) return false;
     if (audioStatus === 'running') return true;
     try {
-      const info = await engine.start(rigA, rigB, customIrMap, customFcms, safety, sourceMode, genConfig);
+      const info = await engine.start({
+        rigA,
+        rigB,
+        customIrs: customIrMap,
+        customFcms,
+        catalog,
+        safety,
+        sourceMode,
+        genConfig,
+        compareMode,
+        levelMatchGain,
+      });
       setReadyInfo(info);
+      if (engine.wasmReport) setWasmReport(engine.wasmReport);
       showToast(
         info.resampled
-          ? `Frost WASM active (${info.hostSampleRate} Hz → 44.1 kHz resampled)`
-          : `Frost WASM active at native 44,100 Hz (1:1)`
+          ? `Frost WASM v${info.dspVersion} active (${info.hostSampleRate} Hz → 44.1 kHz resampled)`
+          : `Frost WASM v${info.dspVersion} active at native 44,100 Hz (1:1)`
       );
       return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error');
       return false;
     }
-  }, [audioStatus, engine, rigA, rigB, customIrMap, customFcms, safety, sourceMode, genConfig, showToast]);
+  }, [
+    catalog,
+    audioStatus,
+    engine,
+    rigA,
+    rigB,
+    customIrMap,
+    customFcms,
+    safety,
+    sourceMode,
+    genConfig,
+    compareMode,
+    levelMatchGain,
+    showToast,
+  ]);
 
   const toggleAudioEngine = async () => {
     if (audioStatus === 'running') {
@@ -252,7 +365,21 @@ export const App: React.FC = () => {
     }
   };
 
-  /* ---- Chain & Slot Mutations ---- */
+  /* ---- Chain & Slot Mutations (Transactional M1.4 / M1.5 / M1.7) ---- */
+
+  const commitStructuralRig = useCallback(
+    async (targetEngine: 'A' | 'B', nextRig: EngineRigState, label?: string) => {
+      if (!catalog) return;
+      const res = await engine.applyRigTransaction(targetEngine, nextRig, customIrMap, catalog);
+      if (res.status === 'rejected' || res.status === 'timeout') {
+        showToast(
+          `${label ? `${label}: ` : ''}Engine ${targetEngine} rejected (${res.reason || FROST_ERROR_NAMES[res.errorCode] || res.errorCode})`,
+          'error'
+        );
+      }
+    },
+    [catalog, engine, customIrMap, showToast]
+  );
 
   const handleAssignEffect = useCallback(
     (slotIdx: number, effectId: number) => {
@@ -263,33 +390,27 @@ export const App: React.FC = () => {
         return;
       }
       const newParams = effectId === FROST_EMPTY ? [] : defaultParamsForEffect(catalog, effectId);
-      setActiveRig((prev) => {
-        const next = cloneRig(prev);
-        next.slots[slotIdx] = {
-          effectId,
-          enabled: effectId !== FROST_EMPTY,
-          params: newParams,
-          irAssetId: effectId === FROST_IR_ID ? 'diagnostic' : undefined,
-        };
-        return next;
-      });
-      engine.setSlotEffect(activeEngineKey, slotIdx, effectId);
-      if (effectId !== FROST_EMPTY) {
-        engine.setSlotEnabled(activeEngineKey, slotIdx, true);
-        newParams.forEach((v, pi) => engine.setControl(activeEngineKey, slotIdx, pi, v));
-      }
+      const next = cloneRig(activeRig);
+      next.slots[slotIdx] = {
+        effectId,
+        enabled: effectId !== FROST_EMPTY,
+        params: newParams,
+        bypassPolicy: 0,
+        irAssetId: effectId === FROST_IR_ID ? 'diagnostic' : undefined,
+      };
+      setActiveRig(next);
+      void commitStructuralRig(activeEngineKey, next, 'Slot assignment');
     },
-    [catalog, activeRig, setActiveRig, activeEngineKey, engine, showToast]
+    [catalog, activeRig, setActiveRig, activeEngineKey, commitStructuralRig, showToast]
   );
 
   const handleToggleSlotEnabled = useCallback(
     (slotIdx: number) => {
       const nextEn = !activeRig.slots[slotIdx].enabled;
-      setActiveRig((prev) => {
-        const next = cloneRig(prev);
-        next.slots[slotIdx].enabled = nextEn;
-        return next;
-      });
+      const next = cloneRig(activeRig);
+      next.slots[slotIdx].enabled = nextEn;
+      setActiveRig(next);
+      engine.updateDesiredRig(activeEngineKey, next);
       engine.setSlotEnabled(activeEngineKey, slotIdx, nextEn);
     },
     [activeRig, setActiveRig, activeEngineKey, engine]
@@ -297,27 +418,24 @@ export const App: React.FC = () => {
 
   const handleReorderSlot = useCallback(
     (fromPos: number, toPos: number) => {
-      setActiveRig((prev) => {
-        const next = cloneRig(prev);
-        const [moved] = next.order.splice(fromPos, 1);
-        next.order.splice(toPos, 0, moved);
-        return next;
-      });
-      engine.moveSlot(activeEngineKey, fromPos, toPos);
+      const next = cloneRig(activeRig);
+      const [moved] = next.order.splice(fromPos, 1);
+      next.order.splice(toPos, 0, moved);
+      setActiveRig(next);
+      void commitStructuralRig(activeEngineKey, next, 'Reorder');
     },
-    [setActiveRig, activeEngineKey, engine]
+    [activeRig, setActiveRig, activeEngineKey, commitStructuralRig]
   );
 
   const handleParamChange = useCallback(
     (slotIdx: number, paramIdx: number, intValue: number) => {
-      setActiveRig((prev) => {
-        const next = cloneRig(prev);
-        next.slots[slotIdx].params[paramIdx] = intValue;
-        return next;
-      });
+      const next = cloneRig(activeRig);
+      next.slots[slotIdx].params[paramIdx] = intValue;
+      setActiveRig(next);
+      engine.updateDesiredRig(activeEngineKey, next);
       engine.setControl(activeEngineKey, slotIdx, paramIdx, intValue);
     },
-    [setActiveRig, activeEngineKey, engine]
+    [activeRig, setActiveRig, activeEngineKey, engine]
   );
 
   const handleResetSlot = useCallback(
@@ -326,11 +444,10 @@ export const App: React.FC = () => {
       const effId = activeRig.slots[slotIdx].effectId;
       if (effId === FROST_EMPTY) return;
       const defaults = defaultParamsForEffect(catalog, effId);
-      setActiveRig((prev) => {
-        const next = cloneRig(prev);
-        next.slots[slotIdx].params = defaults;
-        return next;
-      });
+      const next = cloneRig(activeRig);
+      next.slots[slotIdx].params = defaults;
+      setActiveRig(next);
+      engine.updateDesiredRig(activeEngineKey, next);
       defaults.forEach((v, pi) => engine.setControl(activeEngineKey, slotIdx, pi, v));
     },
     [catalog, activeRig, setActiveRig, activeEngineKey, engine]
@@ -353,21 +470,20 @@ export const App: React.FC = () => {
         showToast(admit.reason || 'Cannot paste: workspace limit reached', 'error');
         return;
       }
-      setActiveRig((prev) => {
-        const next = cloneRig(prev);
-        next.slots[slotIdx] = { ...clipboardSlot, params: [...clipboardSlot.params] };
-        return next;
-      });
-      engine.setSlotEffect(activeEngineKey, slotIdx, clipboardSlot.effectId);
-      engine.setSlotEnabled(activeEngineKey, slotIdx, clipboardSlot.enabled);
-      clipboardSlot.params.forEach((v, pi) => engine.setControl(activeEngineKey, slotIdx, pi, v));
+      const next = cloneRig(activeRig);
+      next.slots[slotIdx] = { ...clipboardSlot, params: [...clipboardSlot.params] };
+      setActiveRig(next);
+      // Transactional commit guarantees pasted IR asset + parameters apply atomically
+      void commitStructuralRig(activeEngineKey, next, 'Paste slot');
     },
-    [catalog, clipboardSlot, activeRig, setActiveRig, activeEngineKey, engine, showToast]
+    [catalog, clipboardSlot, activeRig, setActiveRig, activeEngineKey, commitStructuralRig, showToast]
   );
 
   const handleGlobalChange = useCallback(
     (patch: Partial<EngineRigState>) => {
-      setActiveRig((prev) => ({ ...prev, ...patch }));
+      const next = { ...activeRig, ...patch };
+      setActiveRig(next);
+      engine.updateDesiredRig(activeEngineKey, next);
       engine.setGlobal(activeEngineKey, {
         inputGainDb: patch.inputGainDb,
         outputGainDb: patch.outputGainDb,
@@ -378,32 +494,35 @@ export const App: React.FC = () => {
         globalEq: patch.globalEq,
       });
     },
-    [setActiveRig, activeEngineKey, engine]
+    [activeRig, setActiveRig, activeEngineKey, engine]
   );
 
-  /* ---- IR & FCM Asset Handlers ---- */
+  /* ---- IR & FCM Asset Handlers (M1.6: Zero Silent Fallback) ---- */
 
   const handleUploadIr = async (file: File, slotIdx: number) => {
     const asset = await convertAudioFileToFrostIr(file, engine.ctx || undefined);
     await frostDb.saveIr(asset);
     setCustomIrs((prev) => [asset, ...prev]);
-    setActiveRig((prev) => {
-      const next = cloneRig(prev);
-      next.slots[slotIdx].irAssetId = asset.id;
-      return next;
-    });
+    const next = cloneRig(activeRig);
+    next.slots[slotIdx].irAssetId = asset.id;
+    setActiveRig(next);
+    engine.updateDesiredRig(activeEngineKey, next);
     engine.loadIrTaps(activeEngineKey, slotIdx, new Float32Array(asset.taps));
+    engine.queryState(activeEngineKey);
     showToast(
       `Loaded IR "${asset.name}" (${asset.diagnostics.keptTaps} taps${asset.diagnostics.resampled ? ', resampled → 44.1k' : ''})`
     );
   };
 
   const handleSelectIr = (slotIdx: number, irId: string) => {
-    setActiveRig((prev) => {
-      const next = cloneRig(prev);
-      next.slots[slotIdx].irAssetId = irId;
-      return next;
-    });
+    if (irId !== 'identity' && irId !== 'diagnostic' && !customIrMap.has(irId)) {
+      showToast(`Custom IR "${irId}" is missing from local storage; cannot load.`, 'error');
+      return;
+    }
+    const next = cloneRig(activeRig);
+    next.slots[slotIdx].irAssetId = irId;
+    setActiveRig(next);
+    engine.updateDesiredRig(activeEngineKey, next);
     if (irId === 'identity') {
       engine.loadDiagnosticIr(activeEngineKey, slotIdx, 1);
     } else if (irId === 'diagnostic') {
@@ -412,6 +531,7 @@ export const App: React.FC = () => {
       const asset = customIrMap.get(irId);
       if (asset) engine.loadIrTaps(activeEngineKey, slotIdx, new Float32Array(asset.taps));
     }
+    engine.queryState(activeEngineKey);
   };
 
   const handleDeleteIr = async (irId: string) => {
@@ -437,21 +557,33 @@ export const App: React.FC = () => {
     engine.syncFcmBank('B', nextList);
   };
 
-  /* ---- Presets ---- */
+  /* ---- Presets (M1.5: Confirm via WASM DSP before reporting success) ---- */
 
-  const handleLoadPreset = (p: PresetRecord) => {
-    const cloned = cloneRig(p.rig);
-    setActiveRig(cloned);
-    setActivePresetId(p.id);
-    engine.applyRigSnapshot(activeEngineKey, cloned, customIrMap, false);
-    showToast(`Loaded preset "${p.name}" into Engine ${activeEngineKey}`);
-  };
+  const handleLoadPreset = useCallback(
+    async (p: PresetRecord) => {
+      if (!catalog) return;
+      const cloned = cloneRig(p.rig);
+      const targetEngine = activeEngineKey;
+      setActiveRig(cloned);
+      setActivePresetId(p.id);
+      const res = await engine.applyRigTransaction(targetEngine, cloned, customIrMap, catalog);
+      if (res.status === 'offline-local') {
+        showToast(`Selected "${p.name}" locally for Engine ${targetEngine} (commits to DSP on Start Audio)`);
+      } else if (res.status === 'confirmed') {
+        showToast(`DSP confirmed "${p.name}" on Engine ${targetEngine} (rev #${res.revision})`);
+      } else if (res.status === 'rejected' || res.status === 'timeout') {
+        showToast(`Failed to apply "${p.name}" to Engine ${targetEngine}: ${res.reason || 'DSP rejected'}`, 'error');
+      }
+    },
+    [catalog, activeEngineKey, setActiveRig, setActivePresetId, engine, customIrMap, showToast]
+  );
 
   const handleSaveAsPreset = async (name: string, category: string) => {
     if (!catalog) return;
     const rec: PresetRecord = {
       id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      formatVersion: 1,
+      formatVersion: WEB_LAB_PRESET_FORMAT_VERSION,
+      sourceFormat: 'frost-dsp-lab-v2',
       dspRevision: catalog.firmwareVersion,
       name,
       category,
@@ -494,7 +626,8 @@ export const App: React.FC = () => {
   const handleDeletePreset = async (id: string) => {
     await frostDb.deletePreset(id);
     setPresets((prev) => prev.filter((p) => p.id !== id));
-    if (activePresetId === id) setActivePresetId(null);
+    if (activePresetIdA === id) setActivePresetIdA(null);
+    if (activePresetIdB === id) setActivePresetIdB(null);
   };
 
   const handleToggleFavorite = async (p: PresetRecord) => {
@@ -503,10 +636,13 @@ export const App: React.FC = () => {
     if (!p.factory) await frostDb.savePreset(updated);
   };
 
-  const handleImportPreset = async (p: PresetRecord) => {
+  const handleImportPreset = async (p: PresetRecord, warnings?: string[]) => {
     await frostDb.savePreset(p);
     setPresets((prev) => [...prev, p]);
-    handleLoadPreset(p);
+    await handleLoadPreset(p);
+    if (warnings && warnings.length > 0) {
+      showToast(`Imported "${p.name}" with note: ${warnings[0]}`);
+    }
   };
 
   /* ---- Tap Tempo, Sources, Evaluation Lab, Offline Render ---- */
@@ -592,10 +728,11 @@ export const App: React.FC = () => {
   };
 
   const handleOfflineRender = async (tailSec: number, bitDepth: WavBitDepth) => {
+    if (!catalog) return;
     setRenderingOffline(true);
     setOfflineProgress(0);
     try {
-      const wasmBytes = await engine.preloadWasm();
+      const { bytes: wasmBytes } = await engine.preloadWasm(catalog);
       const buf = engine.getPlayerBuffer();
       let inL: Float32Array;
       let inR: Float32Array;
@@ -621,6 +758,7 @@ export const App: React.FC = () => {
 
       const res = await renderOfflineThroughFrostWasm({
         wasmBytes,
+        catalog,
         rig: activeRig,
         inputL: inL,
         inputR: inR,
@@ -635,10 +773,15 @@ export const App: React.FC = () => {
       const presetName = presets.find((p) => p.id === activePresetId)?.name || `engine-${activeEngineKey}`;
       const safeName = presetName.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
       triggerDownload(res.wavBlob, `frost-offline-${safeName}-${bitDepth}bit.wav`);
+      const healthNote =
+        res.faults > 0 || res.nonFinite > 0
+          ? ` [WARN: ${res.faults} faults, ${res.nonFinite} NaN]`
+          : '';
       showToast(
         `Offline render done in ${res.renderMs.toFixed(0)} ms (${(res.totalFrames / 44100).toFixed(1)}s @ 44.1k, peak ${(
           20 * Math.log10(Math.max(1e-5, res.peakAbs))
-        ).toFixed(1)} dBFS, 0 limiter)`
+        ).toFixed(1)} dBFS, 0 limiter)${healthNote}`,
+        res.faults > 0 || res.nonFinite > 0 ? 'error' : 'info'
       );
     } catch (err) {
       showToast(`Offline render failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -713,19 +856,20 @@ export const App: React.FC = () => {
           {/* Preset Selector */}
           <div className="hidden md:flex items-center gap-1">
             <select
+              aria-label="Select preset"
               value={activePresetId || ''}
               onChange={(e) => {
                 const found = presets.find((p) => p.id === e.target.value);
-                if (found) handleLoadPreset(found);
+                if (found) void handleLoadPreset(found);
               }}
-              className="bg-[#2B2B2B] text-[#F0EEE8] text-xs font-mono px-2 py-1 rounded-[2px] border border-[#444444] max-w-[200px]"
+              className="bg-[#2B2B2B] text-[#F0EEE8] text-xs font-mono px-2 py-1 rounded-[2px] border border-[#444444] max-w-[210px]"
             >
               <option value="" disabled>
                 Select Preset...
               </option>
               {presets.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.factory ? '[F] ' : '[U] '}
+                  {p.factory ? `[F${p.number ? String(p.number).padStart(2, '0') : ''}] ` : '[U] '}
                   {p.name}
                 </option>
               ))}
@@ -860,6 +1004,9 @@ export const App: React.FC = () => {
         hasClipboard={clipboardSlot !== null}
         onToggleGlobalBypass={() => handleGlobalChange({ globalBypass: !activeRig.globalBypass })}
         activeEngineLabel={activeEngineKey}
+        compareMode={compareMode}
+        syncState={activeSyncState}
+        engineRunning={audioStatus === 'running'}
       />
 
       {/* MAIN 3-COLUMN WORKBENCH */}
@@ -891,6 +1038,12 @@ export const App: React.FC = () => {
         <SpectrumMeterPanel
           telemetry={telemetry}
           readyInfo={readyInfo}
+          catalog={catalog}
+          wasmReport={wasmReport}
+          activeEngineKey={activeEngineKey}
+          compareMode={compareMode}
+          syncState={activeSyncState}
+          onVerifySync={() => engine.queryState(activeEngineKey)}
           getSpectrumData={(dest) => engine.getSpectrumData(dest)}
           onClearClips={() => engine.clearClips()}
           tunerEnabled={tunerEnabled}
@@ -952,19 +1105,36 @@ export const App: React.FC = () => {
         compareMode={compareMode}
         onCompareModeChange={(mode) => {
           setCompareMode(mode);
+          if (mode === 'A' || mode === 'B') setDryEditTarget(mode);
           engine.setCompareMode(mode);
         }}
-        onCopyAtoB={() => {
+        onCopyAtoB={async () => {
+          if (!catalog) return;
           const copy = cloneRig(rigA);
           setRigB(copy);
-          engine.applyRigSnapshot('B', copy, customIrMap, false);
-          showToast('Copied Engine A chain to Engine B');
+          setActivePresetIdB(activePresetIdA);
+          const res = await engine.applyRigTransaction('B', copy, customIrMap, catalog);
+          if (res.status === 'confirmed') {
+            showToast(`Copied Engine A → Engine B (DSP confirmed rev #${res.revision})`);
+          } else if (res.status === 'offline-local') {
+            showToast('Copied Engine A → Engine B locally');
+          } else if (res.status === 'rejected' || res.status === 'timeout') {
+            showToast(`Copy A → B rejected: ${res.reason || 'DSP error'}`, 'error');
+          }
         }}
-        onCopyBtoA={() => {
+        onCopyBtoA={async () => {
+          if (!catalog) return;
           const copy = cloneRig(rigB);
           setRigA(copy);
-          engine.applyRigSnapshot('A', copy, customIrMap, false);
-          showToast('Copied Engine B chain to Engine A');
+          setActivePresetIdA(activePresetIdB);
+          const res = await engine.applyRigTransaction('A', copy, customIrMap, catalog);
+          if (res.status === 'confirmed') {
+            showToast(`Copied Engine B → Engine A (DSP confirmed rev #${res.revision})`);
+          } else if (res.status === 'offline-local') {
+            showToast('Copied Engine B → Engine A locally');
+          } else if (res.status === 'rejected' || res.status === 'timeout') {
+            showToast(`Copy B → A rejected: ${res.reason || 'DSP error'}`, 'error');
+          }
         }}
         levelMatchDb={levelMatchDb}
         onAutoLevelMatch={handleAutoLevelMatch}
@@ -986,6 +1156,7 @@ export const App: React.FC = () => {
         presets={presets}
         activePresetId={activePresetId}
         catalog={catalog}
+        availableIrIds={availableIrIds}
         onLoadPreset={handleLoadPreset}
         onSaveAsPreset={handleSaveAsPreset}
         onDuplicatePreset={handleDuplicatePreset}
@@ -997,7 +1168,7 @@ export const App: React.FC = () => {
       {/* DISCRETE BENCHTOP STATUS TOAST */}
       {toast && (
         <div
-          className={`fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-[2px] border font-mono text-xs shadow-lg ${
+          className={`fixed bottom-[126px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-[2px] border font-mono text-xs shadow-lg pointer-events-none ${
             toast.kind === 'error'
               ? 'bg-[#3B1814] text-[#FFB8B0] border-[#D93829]'
               : 'bg-[#1D1D1D] text-[#F0EEE8] border-[#E88432]'

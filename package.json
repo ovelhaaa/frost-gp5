@@ -10,7 +10,10 @@
     "lint": "tsc --noEmit -p web-lab/tsconfig.json",
     "build:wasm": "bash wasm/scripts/build_wasm.sh",
     "build:wasm:debug": "bash wasm/scripts/build_wasm.sh debug",
-    "test:parity": "bash wasm/scripts/run_parity.sh"
+    "test:parity": "bash wasm/scripts/run_parity.sh",
+    "test:presets": "npx --yes tsx --test web-lab/src/presets/presets.test.ts",
+    "test:m1": "node --test wasm/tests/test_m1_integration.mjs && node wasm/tests/test_m1_factory_audio.mjs",
+    "test:all": "npm run lint && npm run test:presets && npm run test:m1 && npm run test:parity"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import type { EngineRigState, FrostCatalog } from '../types/frost';
+import type { CompareMode, EngineRigState, EngineSyncState, FrostCatalog } from '../types/frost';
 import { FROST_EMPTY } from '../types/frost';
 import { analyzeRigResources, WORKSPACE_LABELS } from '../engine/chainUtils';
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Clipboard,
   Copy,
   GripVertical,
+  Loader2,
   Power,
   RotateCcw,
   Trash2,
@@ -27,6 +29,9 @@ interface SignalChainBarProps {
   hasClipboard: boolean;
   onToggleGlobalBypass: () => void;
   activeEngineLabel: 'A' | 'B';
+  compareMode: CompareMode;
+  syncState: EngineSyncState;
+  engineRunning: boolean;
 }
 
 export const SignalChainBar: React.FC<SignalChainBarProps> = ({
@@ -43,6 +48,9 @@ export const SignalChainBar: React.FC<SignalChainBarProps> = ({
   hasClipboard,
   onToggleGlobalBypass,
   activeEngineLabel,
+  compareMode,
+  syncState,
+  engineRunning,
 }) => {
   const [dragFromPos, setDragFromPos] = useState<number | null>(null);
   const [dragOverPos, setDragOverPos] = useState<number | null>(null);
@@ -50,13 +58,57 @@ export const SignalChainBar: React.FC<SignalChainBarProps> = ({
   const usage = analyzeRigResources(rig, catalog);
   const gp5Pct = Math.round((usage.cycleEstimate / usage.cycleBudget) * 100);
 
+  const syncBadge = !engineRunning || syncState.status === 'offline-local'
+    ? {
+        label: 'LOCAL (AUDIO OFF)',
+        cls: 'bg-[#1D1D1D] text-[#A39F96] border-[#454545]',
+        title: 'Changes are stored locally and will be committed atomically to WASM DSP when Start Audio is pressed.',
+        icon: null,
+      }
+    : syncState.status === 'pending'
+      ? {
+          label: `APPLYING #${syncState.requestedRevision}...`,
+          cls: 'bg-[#3D3126] text-[#E88432] border-[#E88432]',
+          title: 'Transaction staged and awaiting WASM DSP 256-sample crossfade confirmation.',
+          icon: <Loader2 className="w-3 h-3 animate-spin" />,
+        }
+      : syncState.status === 'rejected' || syncState.driftFields.length > 0
+        ? {
+            label: syncState.driftFields.length > 0 ? `DRIFT (${syncState.driftFields.length})` : 'DSP REJECTED',
+            cls: 'bg-[#3B1814] text-[#FFB8B0] border-[#D93829]',
+            title: syncState.lastErrorMessage || syncState.driftFields.join('; '),
+            icon: <AlertTriangle className="w-3 h-3" />,
+          }
+        : {
+            label: `DSP SYNCED #${syncState.confirmedRevision}`,
+            cls: 'bg-[#1B3325] text-[#8CE6B0] border-[#38A169]/70',
+            title: `WASM DSP confirmed revision #${syncState.confirmedRevision} with 0 state diffs.`,
+            icon: <CheckCircle2 className="w-3 h-3" />,
+          };
+
   return (
     <section className="bg-[#252525] text-[#F0EEE8] border-b border-[#3A3A3A] px-3 py-2.5 shrink-0">
       {/* Resource bar & Global Bypass */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums">
           <span className="font-semibold uppercase tracking-wider text-[#E88432]">
             SIGNAL CHAIN [{activeEngineLabel}]
+          </span>
+          {compareMode === 'DRY' && (
+            <span
+              className="px-1.5 py-0.5 text-[10px] uppercase bg-[#333333] text-[#F0EEE8] border border-[#E88432]/70 rounded-[2px]"
+              title="Output monitoring is DRY bypass; edits are applied to Engine "
+            >
+              MONITOR DRY · EDITING {activeEngineLabel}
+            </span>
+          )}
+          <span
+            data-testid="dsp-sync-badge"
+            title={syncBadge.title}
+            className={`px-1.5 py-0.5 text-[10px] uppercase rounded-[2px] border flex items-center gap-1 ${syncBadge.cls}`}
+          >
+            {syncBadge.icon}
+            {syncBadge.label}
           </span>
           <span className="text-[#A39F96]">|</span>
           <span className="text-[#A39F96]">

@@ -48,6 +48,8 @@ int main(int argc, char **argv) {
     }
 
     fprintf(f, "{\n");
+    fprintf(f, "  \"catalogSchemaVersion\": 2,\n");
+    fprintf(f, "  \"wasmApiVersion\": 2,\n");
     fprintf(f, "  \"firmwareVersion\": ");
     write_json_str(f, FROST_VERSION);
     fprintf(f, ",\n");

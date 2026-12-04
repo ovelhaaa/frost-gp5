@@ -5,7 +5,32 @@ export const FROST_FCM_ID = 33;
 export const FROST_PINGPONG_ID = 60;
 export const FROST_RV6_ID = 19;
 
+export const FROST_EXPECTED_WASM_API_VERSION = 2;
+
 export type WorkspaceClass = 'none' | 'ir' | 'delay' | 'mod' | 'reverb';
+
+export const FROST_ERROR_NAMES: Record<number, string> = {
+  0: 'OK',
+  1: 'INVALID_HANDLE',
+  2: 'INVALID_SLOT',
+  3: 'INVALID_TYPE',
+  4: 'INVALID_PARAM',
+  5: 'INVALID_VALUE',
+  6: 'BUSY',
+  7: 'LIMIT_IR',
+  8: 'LIMIT_DELAY',
+  9: 'LIMIT_MOD',
+  10: 'LIMIT_REVERB',
+  11: 'INVALID_IR',
+  12: 'INVALID_FCM',
+  13: 'POOL_FULL',
+  14: 'DSP_BUDGET',
+  15: 'INVALID_ORDER',
+  16: 'INVALID_PRESET',
+  17: 'NOT_IR_SLOT',
+  18: 'STALE_REVISION',
+  19: 'INVALID_POLICY',
+};
 
 export interface FrostParamMeta {
   index: number;
@@ -44,6 +69,8 @@ export interface FrostCategoryMeta {
 }
 
 export interface FrostCatalog {
+  catalogSchemaVersion?: number;
+  wasmApiVersion?: number;
   firmwareVersion: string;
   nativeSampleRate: number;
   nativeBlockSize: number;
@@ -67,6 +94,7 @@ export interface ChainSlotState {
   effectId: number; // 0..65 or 255 (FROST_EMPTY)
   enabled: boolean;
   params: number[]; // integer control values matching engine/control_catalog.h
+  bypassPolicy?: number; // 0=DRY_TAIL, 1=CUT_HISTORY, 2=CUT_AND_SUSPEND
   irAssetId?: string; // 'diagnostic' | 'identity' | custom IndexedDB ID
   fcmAssetId?: string; // 'default' | custom IndexedDB ID
 }
@@ -80,6 +108,7 @@ export interface GlobalEqState {
 export interface EngineRigState {
   slots: ChainSlotState[]; // always length 6
   order: number[];         // permutation of [0..5]
+  preCount?: number;       // 0..6 (default 6)
   inputGainDb: number;
   outputGainDb: number;
   bpm: number;
@@ -119,6 +148,58 @@ export interface AudioSafetyConfig {
   limiterEnabled: boolean;
 }
 
+export interface DspActualSlotState {
+  effectId: number;
+  enabled: boolean;
+  bypassPolicy: number;
+  params: number[];
+  irTaps: number;
+}
+
+export interface DspActualRigState {
+  engine: 'A' | 'B';
+  appliedRevision: number;
+  pendingRevision: number;
+  transitionState: number;
+  order: number[];
+  preCount: number;
+  slots: DspActualSlotState[];
+  loadedIrCount: number;
+  faults: number;
+  nonFinite: number;
+  lastError: number;
+}
+
+export type SyncStatus = 'offline-local' | 'pending' | 'confirmed' | 'rejected';
+
+export interface EngineSyncState {
+  status: SyncStatus;
+  requestedRevision: number;
+  confirmedRevision: number;
+  lastRequestId: number;
+  lastErrorCode: number;
+  lastErrorMessage: string | null;
+  rejectedCount: number;
+  actualState: DspActualRigState | null;
+  driftFields: string[];
+}
+
+export interface WasmCompatibilityReport {
+  compatible: boolean;
+  source: 'external-fetch' | 'embedded-bundle';
+  apiVersion: number;
+  dspVersion: string;
+  effectCount: number;
+  slotCount: number;
+  nativeSampleRate: number;
+  nativeBlockSize: number;
+  byteLength: number;
+  sha256: string;
+  matchesExpectedSha256: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
 export interface TelemetryData {
   inPeak: number;
   inRms: number;
@@ -150,6 +231,14 @@ export interface TelemetryData {
   nativeBlockSize: number;
   resampled: boolean;
   latencySamples: number;
+  transitionState?: number;
+  appliedRevisionA?: number;
+  pendingRevisionA?: number;
+  appliedRevisionB?: number;
+  pendingRevisionB?: number;
+  rejectedCount?: number;
+  lastErrorCode?: number;
+  loadedIrCount?: number;
 }
 
 export interface IrDiagnostics {
@@ -189,6 +278,9 @@ export interface PresetRecord {
   id: string;
   formatVersion: number;
   dspRevision: string;
+  sourceFormat?: 'frost-factory-v2' | 'frost-dsp-lab-v2' | 'frost-dsp-lab-v1';
+  number?: number;
+  description?: string;
   name: string;
   category: string;
   favorite: boolean;

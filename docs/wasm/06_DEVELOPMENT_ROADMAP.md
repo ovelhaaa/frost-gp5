@@ -1,8 +1,9 @@
 # 06 — Development Roadmap
 
-## Completed Foundations (v0.1.1-lab)
-- Unmodified C99 Frost DSP compiled to zero-import standalone WebAssembly (`frost_dsp.wasm`, 157 KB) with multi-instance handle isolation.
+## Completed Foundations (v0.1.1-lab + M1)
+- Unmodified C99 Frost DSP compiled to zero-import standalone WebAssembly (`frost_dsp.wasm`, 173 KB, API v2) with multi-instance handle isolation and binary SHA-256/API compatibility verification.
 - 76/76 bit-exact Native C99 vs WASM parity suite across all 66 effects, chains, stereo routing, 512-tap FFT IR, and FCM captures.
+- **M1 — Preset Integrity & DSP State Synchronization** (`docs/wasm/M1_PRESET_INTEGRITY_AND_DSP_SYNC.md`): official `frost-factory-presets` v2 parser (20/20 factory presets, 80/80 blocks), deterministic parameter domain scaling without heuristics, centralized GP-5 rig validator, transactional `FrostPreset` staging & transition-safe queues, UI ↔ AudioWorklet ↔ WASM revision confirmation with live DSP introspection/drift diagnostics, strict IR validation, IndexedDB v2 session migration, and unified online/offline WASM execution.
 - Real-time `AudioWorkletProcessor` with dual A/B engine handles, windowed-sinc sample-rate adapter, 64-sample framing, signal generator, live metering, FFT spectrum, Frost chromatic tuner, and WAV recording.
 - Offline reference WASM WAV renderer, WAV→512-tap IR converter with diagnostics, 400-byte `.fcm` loader, IndexedDB persistence, and Frost factory presets.
 

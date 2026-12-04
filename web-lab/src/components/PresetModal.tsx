@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { FrostCatalog, PresetRecord } from '../types/frost';
 import { FROST_EMPTY } from '../types/frost';
-import { exportPresetJson, importPresetJson } from '../presets/db';
+import { exportPresetJson, parseImportedPresetJson } from '../presets/db';
 import { triggerDownload } from '../audio/wavEncoder';
 import { Copy, Download, FolderOpen, Plus, Star, Trash2, Upload, X } from 'lucide-react';
 
@@ -11,12 +11,13 @@ interface PresetModalProps {
   presets: PresetRecord[];
   activePresetId: string | null;
   catalog: FrostCatalog;
+  availableIrIds: ReadonlySet<string>;
   onLoadPreset: (p: PresetRecord) => void;
   onSaveAsPreset: (name: string, category: string) => void;
   onDuplicatePreset: (p: PresetRecord) => void;
   onDeletePreset: (id: string) => void;
   onToggleFavorite: (p: PresetRecord) => void;
-  onImportPreset: (p: PresetRecord) => void;
+  onImportPreset: (p: PresetRecord, warnings?: string[]) => void;
 }
 
 export const PresetModal: React.FC<PresetModalProps> = ({
@@ -25,6 +26,7 @@ export const PresetModal: React.FC<PresetModalProps> = ({
   presets,
   activePresetId,
   catalog,
+  availableIrIds,
   onLoadPreset,
   onSaveAsPreset,
   onDuplicatePreset,
@@ -55,8 +57,11 @@ export const PresetModal: React.FC<PresetModalProps> = ({
     setImportErr(null);
     try {
       const text = await file.text();
-      const parsed = importPresetJson(text, catalog);
-      onImportPreset(parsed);
+      const parsed = parseImportedPresetJson(text, catalog, availableIrIds);
+      onImportPreset(
+        parsed.preset,
+        parsed.warnings.map((w) => w.message)
+      );
     } catch (err) {
       setImportErr(err instanceof Error ? err.message : String(err));
     }
@@ -186,6 +191,11 @@ export const PresetModal: React.FC<PresetModalProps> = ({
                   className="text-left flex-1 min-w-0"
                 >
                   <div className="flex items-center gap-2">
+                    {typeof p.number === 'number' && (
+                      <span className="text-[10px] font-mono text-[#E88432] tabular-nums">
+                        #{String(p.number).padStart(2, '0')}
+                      </span>
+                    )}
                     <span className="text-xs font-semibold text-[#F0EEE8] truncate">{p.name}</span>
                     <span className="text-[10px] font-mono text-[#A39F96]">
                       {p.factory ? 'FACTORY' : p.category}
@@ -194,6 +204,9 @@ export const PresetModal: React.FC<PresetModalProps> = ({
                   <div className="text-[11px] font-mono text-[#A39F96] truncate mt-0.5">
                     {chainSummary || 'Empty Chain'}
                   </div>
+                  {p.description && (
+                    <div className="text-[10px] text-[#8E8A81] truncate mt-0.5">{p.description}</div>
+                  )}
                 </button>
 
                 <div className="flex items-center gap-1 shrink-0">

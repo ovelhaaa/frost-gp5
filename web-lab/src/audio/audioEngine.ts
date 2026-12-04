@@ -1,33 +1,39 @@
 /**
- * Frost DSP Lab — Main-Thread Audio Engine Controller
+ * Frost DSP Lab — Main-Thread Audio Engine Controller (M1 Transactional Sync)
  *
  * Bridges React UI with the real-time AudioWorkletProcessor running frost_dsp.wasm:
- *  - AudioContext created/resumed strictly on explicit user gesture
- *  - Live Input (getUserMedia with AEC/AGC/NS explicitly disabled + settings verification)
- *  - Audio Player (local audio decode, play/pause/stop, loop + A-B loop region, seek, waveform)
- *  - Signal Generator controls (inside Worklet)
- *  - Dual-engine A/B synchronization, Dry/Wet comparison, Level Match, WAV Recording
- *  - Live AnalyserNode for true measured FFT spectrum display
+ *  - Concurrency-safe start() (single in-flight init promise; never duplicates AudioContext)
+ *  - Strict WASM binary identity & compatibility check before use (M1.10)
+ *  - Transactional applyRigTransaction() with requestId, revision, superseding, timeout,
+ *    and UI-vs-DSP introspection drift detection (M1.5, M1.6)
+ *  - Full pre-start state synchronization on Start Audio (M1.8)
+ *  - Live Input, Audio Player, Synthetic DI Test Loop, Signal Generator, A/B, WAV Capture
  */
 import type {
   AudioSafetyConfig,
   CompareMode,
   CustomFcmAsset,
   CustomIrAsset,
+  DspActualRigState,
   EngineRigState,
+  EngineSyncState,
+  FrostCatalog,
   GeneratorConfig,
   LiveInputConfig,
   SourceMode,
   TelemetryData,
+  WasmCompatibilityReport,
+} from '../types/frost';
+import {
+  FROST_EMPTY,
+  FROST_ERROR_NAMES,
+  FROST_IR_ID,
+  FROST_SLOTS,
 } from '../types/frost';
 import { encodeStereoWav, type WavBitDepth } from './wavEncoder';
 import { decodeFrostWasmBytes } from '../engine/frostWasmBytes';
-
-function hasWasmMagic(buf: ArrayBuffer): boolean {
-  if (buf.byteLength < 8) return false;
-  const b = new Uint8Array(buf, 0, 4);
-  return b[0] === 0x00 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d;
-}
+import { verifyWasmBinaryCompatibility } from '../engine/wasmCompatibility';
+import { validateRig } from '../presets/validator';
 
 export interface PlayerState {
   loaded: boolean;
@@ -38,14 +44,17 @@ export interface PlayerState {
   playing: boolean;
   position: number;
   loop: boolean;
-  loopStart: number; // 0..1 normalized
-  loopEnd: number;   // 0..1 normalized
-  level: number;     // 0..2 linear
-  peaks: number[];   // downsampled waveform preview (200 bins)
+  loopStart: number;
+  loopEnd: number;
+  level: number;
+  peaks: number[];
 }
 
 export interface EngineReadyInfo {
   apiVersion: number;
+  dspVersion: string;
+  effectCount: number;
+  slotCount: number;
   nativeSampleRate: number;
   nativeBlockSize: number;
   hostSampleRate: number;
@@ -56,12 +65,98 @@ export interface EngineReadyInfo {
   latencySamples: number;
 }
 
+export interface ApplyRigResult {
+  status: 'offline-local' | 'confirmed' | 'rejected' | 'superseded' | 'timeout';
+  engine: 'A' | 'B';
+  requestId: number;
+  revision: number;
+  errorCode: number;
+  reason?: string;
+  actualState?: DspActualRigState | null;
+  driftFields: string[];
+}
+
+interface PendingTxEntry {
+  requestId: number;
+  revision: number;
+  desiredRig: EngineRigState;
+  timer: number;
+  resolve: (res: ApplyRigResult) => void;
+}
+
+function createInitialSyncState(): EngineSyncState {
+  return {
+    status: 'offline-local',
+    requestedRevision: 0,
+    confirmedRevision: 0,
+    lastRequestId: 0,
+    lastErrorCode: 0,
+    lastErrorMessage: null,
+    rejectedCount: 0,
+    actualState: null,
+    driftFields: [],
+  };
+}
+
+/**
+ * Compare desired UI rig state against actual WASM DSP introspection state.
+ * Returns empty array when 100% synchronized.
+ */
+export function computeRigDrift(desired: EngineRigState, actual: DspActualRigState | null): string[] {
+  if (!actual) return [];
+  const diffs: string[] = [];
+  for (let pos = 0; pos < FROST_SLOTS; pos++) {
+    if (desired.order[pos] !== actual.order[pos]) {
+      diffs.push(`order[${pos}]: ui=${desired.order[pos]} dsp=${actual.order[pos]}`);
+    }
+  }
+  for (let i = 0; i < FROST_SLOTS; i++) {
+    const ds = desired.slots[i];
+    const as = actual.slots[i];
+    if (!as) {
+      diffs.push(`slot[${i}]: missing in DSP state`);
+      continue;
+    }
+    if (ds.effectId !== as.effectId) {
+      diffs.push(`slot[${i}].effectId: ui=${ds.effectId} dsp=${as.effectId}`);
+      continue;
+    }
+    if (ds.effectId !== FROST_EMPTY) {
+      if (ds.enabled !== as.enabled) {
+        diffs.push(`slot[${i}].enabled: ui=${ds.enabled} dsp=${as.enabled}`);
+      }
+      for (let p = 0; p < ds.params.length; p++) {
+        if (p < as.params.length && ds.params[p] !== as.params[p]) {
+          diffs.push(`slot[${i}].p[${p}]: ui=${ds.params[p]} dsp=${as.params[p]}`);
+        }
+      }
+      if (ds.effectId === FROST_IR_ID && as.irTaps <= 0) {
+        diffs.push(`slot[${i}].irTaps: dsp=0`);
+      }
+    }
+  }
+  return diffs;
+}
+
 export class FrostAudioEngine {
   public ctx: AudioContext | null = null;
   public worklet: AudioWorkletNode | null = null;
   public analyser: AnalyserNode | null = null;
   public wasmBytes: ArrayBuffer | null = null;
+  public wasmReport: WasmCompatibilityReport | null = null;
   public readyInfo: EngineReadyInfo | null = null;
+
+  public syncState: Record<'A' | 'B', EngineSyncState> = {
+    A: createInitialSyncState(),
+    B: createInitialSyncState(),
+  };
+
+  private startPromise: Promise<EngineReadyInfo> | null = null;
+  private nextRequestId = 1;
+  private revisionCounter: Record<'A' | 'B', number> = { A: 0, B: 0 };
+  private pendingTx: Record<'A' | 'B', PendingTxEntry | null> = { A: null, B: null };
+  private desiredRig: Record<'A' | 'B', EngineRigState | null> = { A: null, B: null };
+  private lastSentControl = new Map<string, number>();
 
   private liveStream: MediaStream | null = null;
   private liveSource: MediaStreamAudioSourceNode | null = null;
@@ -77,8 +172,10 @@ export class FrostAudioEngine {
 
   public onTelemetry?: (data: TelemetryData) => void;
   public onStatusChange?: (status: 'idle' | 'starting' | 'running' | 'suspended' | 'error', msg?: string) => void;
-  public onEngineError?: (engine: 'A' | 'B', code: number) => void;
+  public onEngineError?: (engine: 'A' | 'B', code: number, op?: string) => void;
   public onPlayerUpdate?: (state: PlayerState) => void;
+  public onSyncChange?: (engine: 'A' | 'B', state: EngineSyncState) => void;
+  public onIrLoaded?: (engine: 'A' | 'B', slot: number, ok: boolean, errorCode: number, taps: number) => void;
 
   public playerState: PlayerState = {
     loaded: false,
@@ -97,37 +194,75 @@ export class FrostAudioEngine {
 
   private posTimer: number | null = null;
 
-  public async preloadWasm(): Promise<ArrayBuffer> {
-    if (this.wasmBytes && hasWasmMagic(this.wasmBytes)) return this.wasmBytes;
-    try {
-      const res = await fetch('./wasm/frost_dsp.wasm');
-      if (res.ok) {
-        const buf = await res.arrayBuffer();
-        if (hasWasmMagic(buf)) {
-          this.wasmBytes = buf;
-          return this.wasmBytes;
-        }
-      }
-    } catch {
-      // Fall through to bundled Emscripten-compiled frost_dsp.wasm bytes
-    }
-    const embedded = decodeFrostWasmBytes();
-    if (!hasWasmMagic(embedded)) {
-      throw new Error('Bundled frost_dsp.wasm binary is corrupted (missing WASM magic header).');
-    }
-    this.wasmBytes = embedded;
-    return this.wasmBytes;
+  private emitSync(engine: 'A' | 'B') {
+    this.onSyncChange?.(engine, { ...this.syncState[engine], driftFields: [...this.syncState[engine].driftFields] });
   }
 
-  public async start(
-    rigA: EngineRigState,
-    rigB: EngineRigState,
-    customIrs: Map<string, CustomIrAsset>,
-    customFcms: CustomFcmAsset[],
-    safety: AudioSafetyConfig,
-    sourceMode: SourceMode,
-    genConfig: GeneratorConfig
-  ): Promise<EngineReadyInfo> {
+  public isWorkletReady(): boolean {
+    return Boolean(this.worklet && this.readyInfo);
+  }
+
+  /**
+   * M1.10: Load & cryptographically/structurally verify WASM compatibility.
+   * Rejects incompatible external binaries instead of silently running them.
+   */
+  public async preloadWasm(catalog?: FrostCatalog | null): Promise<{
+    bytes: ArrayBuffer;
+    report: WasmCompatibilityReport;
+  }> {
+    if (this.wasmBytes && this.wasmReport?.compatible) {
+      return { bytes: this.wasmBytes, report: this.wasmReport };
+    }
+
+    let externalErr = '';
+    try {
+      const res = await fetch('./wasm/frost_dsp.wasm', { cache: 'no-store' });
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        const report = await verifyWasmBinaryCompatibility(buf, 'external-fetch', catalog);
+        if (report.compatible) {
+          this.wasmBytes = buf;
+          this.wasmReport = report;
+          return { bytes: buf, report };
+        }
+        externalErr = report.errors.join(' ');
+      }
+    } catch (err) {
+      externalErr = err instanceof Error ? err.message : String(err);
+    }
+
+    const embedded = decodeFrostWasmBytes();
+    const embeddedReport = await verifyWasmBinaryCompatibility(embedded, 'embedded-bundle', catalog);
+    if (!embeddedReport.compatible) {
+      throw new Error(
+        `Frost WASM compatibility check failed (external: ${externalErr || 'unavailable'}; embedded: ${embeddedReport.errors.join(' ')})`
+      );
+    }
+    if (externalErr) {
+      embeddedReport.warnings.push(`External ./wasm/frost_dsp.wasm rejected (${externalErr}); using verified embedded binary.`);
+    }
+    this.wasmBytes = embedded;
+    this.wasmReport = embeddedReport;
+    return { bytes: embedded, report: embeddedReport };
+  }
+
+  public async start(options: {
+    rigA: EngineRigState;
+    rigB: EngineRigState;
+    customIrs: Map<string, CustomIrAsset>;
+    customFcms: CustomFcmAsset[];
+    catalog: FrostCatalog;
+    safety: AudioSafetyConfig;
+    sourceMode: SourceMode;
+    genConfig: GeneratorConfig;
+    compareMode: CompareMode;
+    levelMatchGain: number;
+  }): Promise<EngineReadyInfo> {
+    // M1.8: Prevent concurrent duplicate AudioContext / Worklet initialization
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+
     if (this.ctx && this.worklet && this.readyInfo) {
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume();
@@ -136,11 +271,28 @@ export class FrostAudioEngine {
       return this.readyInfo;
     }
 
+    this.startPromise = this.startInternal(options).finally(() => {
+      this.startPromise = null;
+    });
+    return this.startPromise;
+  }
+
+  private async startInternal(options: {
+    rigA: EngineRigState;
+    rigB: EngineRigState;
+    customIrs: Map<string, CustomIrAsset>;
+    customFcms: CustomFcmAsset[];
+    catalog: FrostCatalog;
+    safety: AudioSafetyConfig;
+    sourceMode: SourceMode;
+    genConfig: GeneratorConfig;
+    compareMode: CompareMode;
+    levelMatchGain: number;
+  }): Promise<EngineReadyInfo> {
     this.onStatusChange?.('starting');
     try {
-      const wasmBytes = await this.preloadWasm();
+      const { bytes: wasmBytes } = await this.preloadWasm(options.catalog);
 
-      // Request 44.1 kHz (Frost native rate); browser may honor or fall back to hardware rate (e.g., 48 kHz)
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx({
         sampleRate: 44100,
@@ -185,20 +337,8 @@ export class FrostAudioEngine {
           } else if (msg.type === 'error') {
             window.clearTimeout(timeout);
             reject(new Error(msg.message || 'WASM AudioWorklet error'));
-          } else if (msg.type === 'telemetry') {
-            this.onTelemetry?.(msg as TelemetryData);
-          } else if (msg.type === 'engineError') {
-            this.onEngineError?.(msg.engine, msg.code);
-          } else if (msg.type === 'recChunk') {
-            if (msg.l && msg.l.length > 0) {
-              this.recChunksL.push(msg.l);
-              this.recChunksR.push(msg.r);
-            }
-            if (msg.final && this.recResolve) {
-              const finish = this.recResolve;
-              this.recResolve = null;
-              finish(this.finalizeRecordingWav(24));
-            }
+          } else {
+            this.handleWorkletMessage(msg);
           }
         };
       });
@@ -207,14 +347,19 @@ export class FrostAudioEngine {
       worklet.port.postMessage({ type: 'init', wasmBytes: wasmCopy }, [wasmCopy]);
       const info = await readyPromise;
 
-      // Sync initial configuration to both engines
-      this.setSafety(safety);
-      this.setSourceMode(sourceMode);
-      this.setGenerator(genConfig);
-      this.syncFcmBank('A', customFcms);
-      this.syncFcmBank('B', customFcms);
-      this.applyRigSnapshot('A', rigA, customIrs, true);
-      this.applyRigSnapshot('B', rigB, customIrs, true);
+      // Sync ALL pre-start controls & both rigs atomically (cold=true)
+      this.setSafety(options.safety);
+      this.setSourceMode(options.sourceMode);
+      this.setGenerator(options.genConfig);
+      this.setCompareMode(options.compareMode);
+      this.setLevelMatch(options.levelMatchGain);
+      this.syncFcmBank('A', options.customFcms);
+      this.syncFcmBank('B', options.customFcms);
+
+      await Promise.all([
+        this.applyRigTransaction('A', options.rigA, options.customIrs, options.catalog, { cold: true }),
+        this.applyRigTransaction('B', options.rigB, options.customIrs, options.catalog, { cold: true }),
+      ]);
 
       if (ctx.state === 'suspended') {
         await ctx.resume();
@@ -236,6 +381,146 @@ export class FrostAudioEngine {
     }
   }
 
+  private handleWorkletMessage(msg: Record<string, any>): void {
+    switch (msg.type) {
+      case 'telemetry':
+        this.onTelemetry?.(msg as TelemetryData);
+        break;
+      case 'rigPending': {
+        const eng: 'A' | 'B' = msg.engine === 'B' ? 'B' : 'A';
+        const cur = this.syncState[eng];
+        if (msg.revision >= cur.requestedRevision) {
+          cur.status = 'pending';
+          this.emitSync(eng);
+        }
+        break;
+      }
+      case 'rigApplied': {
+        const eng: 'A' | 'B' = msg.engine === 'B' ? 'B' : 'A';
+        const actual = msg.actualState as DspActualRigState;
+        const pending = this.pendingTx[eng];
+        const desired = pending?.desiredRig || this.desiredRig[eng];
+        const drift = desired ? computeRigDrift(desired, actual) : [];
+
+        this.syncState[eng] = {
+          ...this.syncState[eng],
+          status: drift.length === 0 ? 'confirmed' : 'rejected',
+          confirmedRevision: msg.revision,
+          lastErrorCode: actual.lastError,
+          lastErrorMessage: drift.length > 0 ? `DSP drift detected: ${drift.slice(0, 3).join('; ')}` : null,
+          actualState: actual,
+          driftFields: drift,
+        };
+        this.emitSync(eng);
+
+        if (pending && msg.revision >= pending.revision) {
+          window.clearTimeout(pending.timer);
+          this.pendingTx[eng] = null;
+          pending.resolve({
+            status: drift.length === 0 ? 'confirmed' : 'rejected',
+            engine: eng,
+            requestId: msg.requestId,
+            revision: msg.revision,
+            errorCode: actual.lastError,
+            reason: drift.length > 0 ? `DSP state mismatch (${drift[0]})` : undefined,
+            actualState: actual,
+            driftFields: drift,
+          });
+        }
+        break;
+      }
+      case 'rigRejected': {
+        const eng: 'A' | 'B' = msg.engine === 'B' ? 'B' : 'A';
+        const actual = msg.actualState as DspActualRigState;
+        const errCode = Number(msg.errorCode || 0);
+        const errLabel = FROST_ERROR_NAMES[errCode] || `ERR_${errCode}`;
+        const reason = msg.reason || `DSP rejected transaction (${errLabel})`;
+        const pending = this.pendingTx[eng];
+        const desired = pending?.desiredRig || this.desiredRig[eng];
+        const drift = desired ? computeRigDrift(desired, actual) : [];
+
+        this.syncState[eng] = {
+          ...this.syncState[eng],
+          status: 'rejected',
+          lastErrorCode: errCode,
+          lastErrorMessage: reason,
+          rejectedCount: this.syncState[eng].rejectedCount + 1,
+          actualState: actual,
+          driftFields: drift,
+        };
+        this.emitSync(eng);
+
+        if (pending && msg.requestId === pending.requestId) {
+          window.clearTimeout(pending.timer);
+          this.pendingTx[eng] = null;
+          pending.resolve({
+            status: 'rejected',
+            engine: eng,
+            requestId: msg.requestId,
+            revision: msg.revision,
+            errorCode: errCode,
+            reason,
+            actualState: actual,
+            driftFields: drift,
+          });
+        }
+        break;
+      }
+      case 'stateSync': {
+        const eng: 'A' | 'B' = msg.engine === 'B' ? 'B' : 'A';
+        const actual = msg.actualState as DspActualRigState;
+        const desired = this.desiredRig[eng];
+        const drift = desired ? computeRigDrift(desired, actual) : [];
+        this.syncState[eng] = {
+          ...this.syncState[eng],
+          actualState: actual,
+          driftFields: drift,
+          status: this.pendingTx[eng]
+            ? 'pending'
+            : drift.length === 0
+              ? 'confirmed'
+              : 'rejected',
+        };
+        this.emitSync(eng);
+        break;
+      }
+      case 'engineError': {
+        const eng: 'A' | 'B' = msg.engine === 'B' ? 'B' : 'A';
+        const code = Number(msg.code || 0);
+        this.syncState[eng] = {
+          ...this.syncState[eng],
+          status: 'rejected',
+          lastErrorCode: code,
+          lastErrorMessage: `${msg.op || 'op'} rejected (${FROST_ERROR_NAMES[code] || code})`,
+          rejectedCount: this.syncState[eng].rejectedCount + 1,
+          actualState: msg.actualState || this.syncState[eng].actualState,
+        };
+        this.emitSync(eng);
+        this.onEngineError?.(eng, code, msg.op);
+        break;
+      }
+      case 'irLoaded': {
+        const eng: 'A' | 'B' = msg.engine === 'B' ? 'B' : 'A';
+        this.onIrLoaded?.(eng, msg.slot, Boolean(msg.ok), Number(msg.errorCode || 0), Number(msg.taps || 0));
+        break;
+      }
+      case 'recChunk': {
+        if (msg.l && msg.l.length > 0) {
+          this.recChunksL.push(msg.l);
+          this.recChunksR.push(msg.r);
+        }
+        if (msg.final && this.recResolve) {
+          const finish = this.recResolve;
+          this.recResolve = null;
+          finish(this.finalizeRecordingWav(24));
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
   public async suspend(): Promise<void> {
     if (this.ctx && this.ctx.state === 'running') {
       await this.ctx.suspend();
@@ -243,8 +528,13 @@ export class FrostAudioEngine {
     }
   }
 
-  public post(msg: Record<string, unknown>): void {
-    this.worklet?.port.postMessage(msg);
+  public post(msg: Record<string, unknown>, transfer?: Transferable[]): void {
+    if (!this.worklet) return;
+    if (transfer && transfer.length > 0) {
+      this.worklet.port.postMessage(msg, transfer);
+    } else {
+      this.worklet.port.postMessage(msg);
+    }
   }
 
   public syncFcmBank(engine: 'A' | 'B', customFcms: CustomFcmAsset[]): void {
@@ -260,52 +550,202 @@ export class FrostAudioEngine {
     });
   }
 
-  public applyRigSnapshot(
+  /**
+   * M1.5 + M1.6: Transactional, validated rig application with real DSP confirmation.
+   * Never reports success before WASM confirms the committed state via introspection.
+   */
+  public applyRigTransaction(
     engine: 'A' | 'B',
     rig: EngineRigState,
     customIrs: Map<string, CustomIrAsset>,
-    cold = false
-  ): void {
-    const snapshot = {
-      ...rig,
-      slots: rig.slots.map((s) => ({
-        effectId: s.effectId,
-        enabled: s.enabled,
-        params: s.params,
-        hasCustomIr: Boolean(s.irAssetId && s.irAssetId !== 'diagnostic'),
-      })),
-    };
-    this.post({ type: 'applyChainSnapshot', engine, snapshot, cold });
+    catalog: FrostCatalog,
+    opts: { cold?: boolean; timeoutMs?: number } = {}
+  ): Promise<ApplyRigResult> {
+    this.desiredRig[engine] = rig;
+    const requestId = this.nextRequestId++;
+    const revision = ++this.revisionCounter[engine];
 
-    // Push custom or identity IRs for any IR slot
-    rig.slots.forEach((s, slotIdx) => {
-      if (s.effectId === 3) {
-        if (s.irAssetId === 'identity') {
-          this.post({ type: 'loadDiagnosticIr', engine, slot: slotIdx, taps: 1 });
-        } else if (s.irAssetId && customIrs.has(s.irAssetId)) {
-          const ir = customIrs.get(s.irAssetId)!;
-          this.post({ type: 'loadIr', engine, slot: slotIdx, taps: new Float32Array(ir.taps) });
+    const availableIrIds = new Set<string>(customIrs.keys());
+    const validation = validateRig(rig, catalog, {
+      availableIrIds,
+      requireAvailableIrAssets: true,
+    });
+
+    if (!validation.valid || !validation.normalized) {
+      const reason = validation.fatalErrors.map((e) => e.message).join(' ');
+      this.syncState[engine] = {
+        ...this.syncState[engine],
+        status: 'rejected',
+        requestedRevision: revision,
+        lastRequestId: requestId,
+        lastErrorCode: 16,
+        lastErrorMessage: reason,
+        rejectedCount: this.syncState[engine].rejectedCount + 1,
+      };
+      this.emitSync(engine);
+      return Promise.resolve({
+        status: 'rejected',
+        engine,
+        requestId,
+        revision,
+        errorCode: 16,
+        reason,
+        actualState: this.syncState[engine].actualState,
+        driftFields: this.syncState[engine].driftFields,
+      });
+    }
+
+    const norm = validation.normalized;
+
+    // If audio engine hasn't started yet, keep desired state locally and confirm on Start Audio
+    if (!this.worklet || !this.readyInfo) {
+      this.syncState[engine] = {
+        ...this.syncState[engine],
+        status: 'offline-local',
+        requestedRevision: revision,
+        lastRequestId: requestId,
+        lastErrorCode: 0,
+        lastErrorMessage: null,
+      };
+      this.emitSync(engine);
+      return Promise.resolve({
+        status: 'offline-local',
+        engine,
+        requestId,
+        revision,
+        errorCode: 0,
+        actualState: null,
+        driftFields: [],
+      });
+    }
+
+    // Build explicit IR payloads (never silently replace missing custom IR!)
+    const irPayloads: Record<number, { mode: 'diagnostic' | 'identity' | 'custom'; taps?: Float32Array }> = {};
+    for (let i = 0; i < FROST_SLOTS; i++) {
+      const sl = norm.slots[i];
+      if (sl.effectId === FROST_IR_ID) {
+        if (!sl.irAssetId || sl.irAssetId === 'diagnostic') {
+          irPayloads[i] = { mode: 'diagnostic' };
+        } else if (sl.irAssetId === 'identity') {
+          irPayloads[i] = { mode: 'identity' };
         } else {
-          this.post({ type: 'loadDiagnosticIr', engine, slot: slotIdx, taps: 512 });
+          const asset = customIrs.get(sl.irAssetId);
+          if (!asset) {
+            const reason = `Missing custom IR asset "${sl.irAssetId}" for slot ${i + 1}.`;
+            this.syncState[engine] = {
+              ...this.syncState[engine],
+              status: 'rejected',
+              requestedRevision: revision,
+              lastRequestId: requestId,
+              lastErrorCode: 11,
+              lastErrorMessage: reason,
+              rejectedCount: this.syncState[engine].rejectedCount + 1,
+            };
+            this.emitSync(engine);
+            return Promise.resolve({
+              status: 'rejected',
+              engine,
+              requestId,
+              revision,
+              errorCode: 11,
+              reason,
+              actualState: this.syncState[engine].actualState,
+              driftFields: this.syncState[engine].driftFields,
+            });
+          }
+          irPayloads[i] = { mode: 'custom', taps: new Float32Array(asset.taps) };
         }
       }
+    }
+
+    // Supersede any older in-flight transaction on this engine
+    const prev = this.pendingTx[engine];
+    if (prev) {
+      window.clearTimeout(prev.timer);
+      this.pendingTx[engine] = null;
+      prev.resolve({
+        status: 'superseded',
+        engine,
+        requestId: prev.requestId,
+        revision: prev.revision,
+        errorCode: 0,
+        driftFields: [],
+      });
+    }
+
+    // Clear coalesced knob cache on full rig swap
+    for (const key of Array.from(this.lastSentControl.keys())) {
+      if (key.startsWith(`${engine}:`)) this.lastSentControl.delete(key);
+    }
+
+    this.syncState[engine] = {
+      ...this.syncState[engine],
+      status: 'pending',
+      requestedRevision: revision,
+      lastRequestId: requestId,
+      lastErrorCode: 0,
+      lastErrorMessage: null,
+    };
+    this.emitSync(engine);
+
+    return new Promise<ApplyRigResult>((resolve) => {
+      const timeoutMs = opts.timeoutMs ?? 4000;
+      const timer = window.setTimeout(() => {
+        if (this.pendingTx[engine]?.requestId === requestId) {
+          this.pendingTx[engine] = null;
+          this.syncState[engine] = {
+            ...this.syncState[engine],
+            status: 'rejected',
+            lastErrorMessage: `DSP confirmation timed out (${timeoutMs} ms).`,
+            rejectedCount: this.syncState[engine].rejectedCount + 1,
+          };
+          this.emitSync(engine);
+          resolve({
+            status: 'timeout',
+            engine,
+            requestId,
+            revision,
+            errorCode: 6,
+            reason: `DSP confirmation timed out (${timeoutMs} ms).`,
+            actualState: this.syncState[engine].actualState,
+            driftFields: this.syncState[engine].driftFields,
+          });
+        }
+      }, timeoutMs);
+
+      this.pendingTx[engine] = {
+        requestId,
+        revision,
+        desiredRig: norm,
+        timer,
+        resolve,
+      };
+
+      this.post({
+        type: 'applyRig',
+        engine,
+        requestId,
+        revision,
+        cold: Boolean(opts.cold),
+        snapshot: norm,
+        irPayloads,
+      });
     });
   }
 
-  public setSlotEffect(engine: 'A' | 'B', slot: number, effectId: number): void {
-    this.post({ type: 'setSlotEffect', engine, slot, effectId });
+  public updateDesiredRig(engine: 'A' | 'B', rig: EngineRigState): void {
+    this.desiredRig[engine] = rig;
+  }
+
+  public setControl(engine: 'A' | 'B', slot: number, param: number, value: number): void {
+    const key = `${engine}:${slot}:${param}`;
+    if (this.lastSentControl.get(key) === value) return;
+    this.lastSentControl.set(key, value);
+    this.post({ type: 'setControl', engine, slot, param, value });
   }
 
   public setSlotEnabled(engine: 'A' | 'B', slot: number, enabled: boolean): void {
     this.post({ type: 'setSlotEnabled', engine, slot, enabled });
-  }
-
-  public moveSlot(engine: 'A' | 'B', fromPos: number, toPos: number): void {
-    this.post({ type: 'moveSlot', engine, fromPos, toPos });
-  }
-
-  public setControl(engine: 'A' | 'B', slot: number, param: number, value: number): void {
-    this.post({ type: 'setControl', engine, slot, param, value });
   }
 
   public setGlobal(engine: 'A' | 'B', patch: Record<string, unknown>): void {
@@ -318,6 +758,10 @@ export class FrostAudioEngine {
 
   public loadDiagnosticIr(engine: 'A' | 'B', slot: number, taps = 512): void {
     this.post({ type: 'loadDiagnosticIr', engine, slot, taps });
+  }
+
+  public queryState(engine: 'A' | 'B'): void {
+    this.post({ type: 'queryState', engine });
   }
 
   public resetEngine(engine: 'A' | 'B'): void {
@@ -353,7 +797,7 @@ export class FrostAudioEngine {
     this.post({ type: 'clearClips' });
   }
 
-  /* ---- Live Input (getUserMedia with DSP constraints explicitly disabled) ---- */
+  /* ---- Live Input ---- */
 
   public async listInputDevices(): Promise<MediaDeviceInfo[]> {
     if (!navigator.mediaDevices?.enumerateDevices) return [];
@@ -414,7 +858,7 @@ export class FrostAudioEngine {
     }
   }
 
-  /* ---- Audio Player (local files + synthetic Karplus-Strong DI test loop) ---- */
+  /* ---- Audio Player ---- */
 
   private computePeaks(buf: AudioBuffer, bins = 200): number[] {
     const ch = buf.getChannelData(0);
@@ -461,11 +905,6 @@ export class FrostAudioEngine {
     }
   }
 
-  /**
-   * Generates a clean, dry synthetic plucked guitar DI test riff (Karplus-Strong string model)
-   * purely as an audio test source so users can audition all 66 Frost amps/pedals immediately
-   * without uploading a file. Clearly labeled in the UI as a synthetic test DI source.
-   */
   public loadSyntheticDiRiff(): PlayerState {
     const sr = 44100;
     const dur = 6.4;
@@ -475,9 +914,7 @@ export class FrostAudioEngine {
     const chL = buf.getChannelData(0);
     const chR = buf.getChannelData(1);
 
-    // Simple dry guitar progression: E2 power chord -> G2 -> A2 -> C3 -> D3 arpeggiated plucks
     const events: Array<[number, number, number]> = [
-      // [timeSec, freqHz, velocity]
       [0.0, 82.41, 0.55], [0.02, 123.47, 0.42], [0.04, 164.81, 0.36],
       [0.40, 82.41, 0.48], [0.60, 164.81, 0.35], [0.80, 196.0, 0.42],
       [1.20, 146.83, 0.38], [1.40, 123.47, 0.36],
@@ -505,7 +942,6 @@ export class FrostAudioEngine {
       const period = Math.max(20, Math.round(sr / freq));
       const ring = new Float32Array(period);
       for (let i = 0; i < period; i++) ring[i] = rand() * vel;
-      // Gentle body pre-filter on excitation
       let lp = 0;
       for (let i = 0; i < period; i++) {
         lp = lp * 0.45 + ring[i] * 0.55;
@@ -527,7 +963,6 @@ export class FrostAudioEngine {
       }
     }
 
-    // Peak normalize to -6 dBFS so guitar pickup headroom is realistic
     let peak = 0;
     for (let i = 0; i < total; i++) peak = Math.max(peak, Math.abs(chL[i]));
     if (peak > 1e-4) {

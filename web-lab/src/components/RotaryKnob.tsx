@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { FrostParamMeta } from '../types/frost';
 import { formatParamValue } from '../engine/chainUtils';
+import {
+  controlDecimalPlaces,
+  controlToPhysical,
+  physicalToControl,
+  snapControlValue,
+} from '../presets/schema';
 import { RotateCcw } from 'lucide-react';
 
 interface RotaryKnobProps {
@@ -35,13 +41,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({ meta, value, onChange, d
   const dragStartRef = useRef<{ y: number; startVal: number } | null>(null);
 
   const clampAndSnap = useCallback(
-    (v: number) => {
-      const clamped = Math.max(meta.min, Math.min(meta.max, v));
-      const step = Math.max(1, meta.step);
-      const snapped = meta.min + Math.round((clamped - meta.min) / step) * step;
-      return Math.max(meta.min, Math.min(meta.max, snapped));
-    },
-    [meta.min, meta.max, meta.step]
+    (v: number) => snapControlValue(meta, v),
+    [meta]
   );
 
   const norm = meta.max > meta.min ? (value - meta.min) / (meta.max - meta.min) : 0;
@@ -112,17 +113,17 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({ meta, value, onChange, d
 
   const startDirectEdit = () => {
     if (disabled) return;
-    const displayNum = meta.scale > 1 ? value / meta.scale : value;
-    setEditText(String(Number(displayNum.toFixed(3))));
+    const displayNum = controlToPhysical(meta, value);
+    const decimals = controlDecimalPlaces(meta);
+    setEditText(decimals > 0 ? displayNum.toFixed(decimals) : String(Math.round(displayNum)));
     setEditing(true);
   };
 
   const commitDirectEdit = () => {
     setEditing(false);
     const parsed = parseFloat(editText);
-    if (!Number.isNaN(parsed)) {
-      const asInt = meta.scale > 1 ? Math.round(parsed * meta.scale) : Math.round(parsed);
-      onChange(clampAndSnap(asInt));
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+      onChange(clampAndSnap(physicalToControl(meta, parsed)));
     }
   };
 

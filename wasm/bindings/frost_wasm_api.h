@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define FROST_WASM_API_VERSION 1
+#define FROST_WASM_API_VERSION 2
 #define FROST_WASM_MAX_ENGINES 4
 #define FROST_WASM_MAX_BLOCK 512
 
@@ -27,10 +27,15 @@ enum {
     FROST_ERR_INVALID_IR = 11,
     FROST_ERR_INVALID_FCM = 12,
     FROST_ERR_POOL_FULL = 13,
-    FROST_ERR_DSP_BUDGET = 14
+    FROST_ERR_DSP_BUDGET = 14,
+    FROST_ERR_INVALID_ORDER = 15,
+    FROST_ERR_INVALID_PRESET = 16,
+    FROST_ERR_NOT_IR_SLOT = 17,
+    FROST_ERR_STALE_REVISION = 18,
+    FROST_ERR_INVALID_POLICY = 19
 };
 
-/* Core metadata */
+/* Core metadata & binary identity */
 int frost_wasm_api_version(void);
 int frost_wasm_get_native_sample_rate(void);
 int frost_wasm_get_native_block_size(void);
@@ -42,6 +47,8 @@ int frost_wasm_get_max_ir_workspaces(void);
 int frost_wasm_get_max_delay_workspaces(void);
 int frost_wasm_get_max_mod_workspaces(void);
 int frost_wasm_get_max_reverb_workspaces(void);
+const char *frost_wasm_get_dsp_version_ptr(void);
+int frost_wasm_get_dsp_version_len(void);
 
 /* Lifecycle */
 int frost_wasm_create_engine(void);
@@ -61,6 +68,17 @@ uint8_t *frost_wasm_get_fcm_scratch_ptr(int handle);
 /* Real-time audio processing (internal 64-sample Frost framing) */
 int frost_wasm_process(int handle, int num_frames, int is_stereo_input);
 
+/* Atomic transactional rig staging (commits via FrostPreset inside silent fade) */
+int frost_wasm_stage_reset(int handle);
+int frost_wasm_stage_slot(int handle, int slot, int effect_type, int enabled, int bypass_policy);
+int frost_wasm_stage_order(int handle, int o0, int o1, int o2, int o3, int o4, int o5, int pre_count);
+int frost_wasm_stage_control(int handle, int slot, int param, int knob_value);
+int frost_wasm_stage_ir(int handle, int slot, int taps);
+int frost_wasm_stage_diagnostic_ir(int handle, int slot, int taps);
+int frost_wasm_commit_staged(int handle, uint32_t revision, int cold);
+uint32_t frost_wasm_get_applied_revision(int handle);
+uint32_t frost_wasm_get_pending_revision(int handle);
+
 /* Chain & routing */
 int frost_wasm_configure_cold(int handle, int t0, int t1, int t2, int t3, int t4, int t5);
 int frost_wasm_set_slot_effect(int handle, int slot, int effect_type);
@@ -74,6 +92,8 @@ int frost_wasm_set_bypass_policy(int handle, int slot, int policy);
 int frost_wasm_get_slot_effect(int handle, int slot);
 int frost_wasm_get_slot_enabled(int handle, int slot);
 int frost_wasm_get_slot_order(int handle, int pos);
+int frost_wasm_get_slot_bypass_policy(int handle, int slot);
+int frost_wasm_get_pre_count(int handle);
 int frost_wasm_get_transition_state(int handle);
 int frost_wasm_check_slot_admit(int handle, int slot, int effect_type);
 
@@ -104,6 +124,8 @@ uint32_t frost_wasm_get_tuner_seq(int handle);
 /* IR & FCM assets */
 int frost_wasm_load_ir(int handle, int slot, int taps);
 int frost_wasm_load_diagnostic_ir(int handle, int slot, int taps);
+int frost_wasm_get_slot_ir_taps(int handle, int slot);
+int frost_wasm_get_loaded_ir_count(int handle);
 int frost_wasm_load_fcm(int handle, int model_index);
 int frost_wasm_clear_fcm(int handle, int model_index);
 int frost_wasm_has_fcm(int handle, int model_index);
